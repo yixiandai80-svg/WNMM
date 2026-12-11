@@ -1,8 +1,15 @@
+import { Capacitor } from '@capacitor/core';
 import type {
   ApiSettings,
   GlossaryCategory,
   GlossaryEntry,
 } from '../types/novel';
+import {
+  nativeExtractGlossaryTerms,
+  nativeFetchProxyModels,
+  nativeTestApiConnection,
+  nativeTranslateChapter,
+} from './nativeApiClient';
 
 export interface StreamTranslateParams {
   apiSettings: ApiSettings;
@@ -59,6 +66,10 @@ async function fetchWithTimeout(
 export async function streamTranslateChapter(
   params: StreamTranslateParams
 ): Promise<string> {
+  if (Capacitor.isNativePlatform()) {
+    return nativeTranslateChapter(params);
+  }
+
   const { apiSettings, systemInstruction, userPrompt, signal, onChunk, onStatus } = params;
 
   if (signal?.aborted) {
@@ -246,6 +257,10 @@ export async function extractGlossaryTerms(params: {
   translatedText: string;
   existingGlossary: GlossaryEntry[];
 }): Promise<GlossaryEntry[]> {
+  if (Capacitor.isNativePlatform()) {
+    return nativeExtractGlossaryTerms(params);
+  }
+
   const { apiSettings, bookId, originalText, translatedText, existingGlossary } = params;
 
   const response = await fetch('/api/translate/glossary', {
@@ -320,6 +335,10 @@ export async function testApiConnection(apiSettings: ApiSettings): Promise<{
   reply?: string;
   error?: string;
 }> {
+  if (Capacitor.isNativePlatform()) {
+    return nativeTestApiConnection(apiSettings);
+  }
+
   const response = await fetch('/api/test-connection', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -339,6 +358,10 @@ export async function fetchProxyModels(
   apiKey: string,
   baseUrl: string
 ): Promise<{ ok: boolean; models: string[]; error?: string }> {
+  if (Capacitor.isNativePlatform()) {
+    return nativeFetchProxyModels(apiKey, baseUrl);
+  }
+
   const response = await fetch('/api/list-models', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
