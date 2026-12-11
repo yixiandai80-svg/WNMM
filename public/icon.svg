@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#292524" />
+      <stop offset="100%" stop-color="#141210" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="256" y1="96" x2="256" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBBF24" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full bleed dark editorial background -->
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <rect x="20" y="20" width="472" height="472" rx="96" stroke="#F59E0B" stroke-opacity="0.22" stroke-width="4" />
+
+  <!-- Open Book Base (Amber Gold Cover Accent) -->
+  <path
+    d="M84 152C84 138.745 94.7452 128 108 128H236C247.046 128 256 136.954 256 148V382C242 371 218 364 188 364H108C94.7452 364 84 353.255 84 340V152Z"
+    fill="#D97706"
+    fill-opacity="0.25"
+  />
+  <path
+    d="M428 152C428 138.745 417.255 128 404 128H276C264.954 128 256 136.954 256 148V382C270 371 294 364 324 364H404C417.255 364 428 353.255 428 340V152Z"
+    fill="#D97706"
+    fill-opacity="0.25"
+  />
+
+  <!-- Left Page -->
+  <path
+    d="M104 146C104 137.163 111.163 130 120 130H226C242.569 130 256 143.431 256 160V370C241 356 218 348 188 348H120C111.163 348 104 340.837 104 332V146Z"
+    fill="#FAF8F5"
+  />
+
+  <!-- Right Page -->
+  <path
+    d="M408 146C408 137.163 400.837 130 392 130H286C269.431 130 256 143.431 256 160V370C271 356 294 348 324 348H392C400.837 348 408 340.837 408 332V146Z"
+    fill="#F5F1EA"
+  />
+
+  <!-- Center Spine Shadow -->
+  <rect x="252" y="152" width="8" height="218" rx="4" fill="#D6D3D1" />
+
+  <!-- Subtle Page Text Lines (Left) -->
+  <rect x="132" y="176" width="88" height="10" rx="5" fill="#A8A29E" />
+  <rect x="132" y="206" width="96" height="10" rx="5" fill="#D6D3D1" />
+  <rect x="132" y="236" width="84" height="10" rx="5" fill="#D6D3D1" />
+  <rect x="132" y="266" width="92" height="10" rx="5" fill="#D6D3D1" />
+  <rect x="132" y="296" width="66" height="10" rx="5" fill="#D6D3D1" />
+
+  <!-- Subtle Page Text Lines (Right) -->
+  <rect x="284" y="236" width="94" height="10" rx="5" fill="#D6D3D1" />
+  <rect x="284" y="266" width="88" height="10" rx="5" fill="#D6D3D1" />
+  <rect x="284" y="296" width="70" height="10" rx="5" fill="#D6D3D1" />
+
+  <!-- Golden Bookmark Ribbon (Shwe = Gold) -->
+  <path
+    d="M322 108C322 101.373 327.373 96 334 96H374C380.627 96 386 101.373 386 108V218L354 196L322 218V108Z"
+    fill="url(#goldGrad)"
+  />
+  <!-- Subtle Spark / Star Crest on Left Cover Top -->
+  <circle cx="152" cy="176" r="0" fill="none" />
+</svg>

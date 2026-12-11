@@ -1,0 +1,6 @@
+{
+  "name": "ShweNovel",
+  "description": "Mobile-first EPUB webnovel translator and Myanmar reader with series book tabs, auto-captured glossaries, chapter continuity, batch translation, and EPUB export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
