@@ -1985,6 +1985,23 @@ Only include genuinely recurring or notable proper nouns (max 25 terms). If none
       server: { middlewareMode: true, ws: { server: httpServer } },
       appType: 'spa',
     });
+    app.get('/@vite/client', async (_req: Request, res: Response, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const safeCode = result.code.replace(
+          'ws.send(JSON.stringify(data));',
+          'if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(data));'
+        );
+        res.setHeader('Content-Type', 'application/javascript');
+        res.send(safeCode);
+      } catch {
+        next();
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');

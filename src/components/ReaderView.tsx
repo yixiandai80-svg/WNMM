@@ -9,6 +9,7 @@ import {
   Eye,
   Languages,
   Loader2,
+  MessageSquareText,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -17,10 +18,12 @@ import {
 } from 'lucide-react';
 import type {
   BookMeta,
+  ChapterFeedback,
   ChapterRecord,
   ReaderSettings,
   ReaderTheme,
 } from '../types/novel';
+import { ChapterFeedbackPanel } from './ChapterFeedbackPanel';
 
 interface ReaderViewProps {
   book: BookMeta | null;
@@ -33,10 +36,24 @@ interface ReaderViewProps {
   hasApiKey: boolean;
   activeModel?: string;
   activeThinkingLevel?: string;
+  chapterFeedbacks: ChapterFeedback[];
   onSelectChapter: (index: number) => void;
   onTranslateChapter: (index: number) => void;
   onStopTranslating: () => void;
   onSaveManualEdit: (index: number, newText: string, newTitle?: string) => void;
+  onSaveFeedback: (params: {
+    chapterIndex: number;
+    feedbackText: string;
+    applyToFuture: boolean;
+    existingId?: string;
+  }) => Promise<ChapterFeedback | null>;
+  onToggleFeedbackResolved: (entry: ChapterFeedback) => void;
+  onDeleteFeedback: (id: string) => void;
+  onSaveAndRetranslate: (params: {
+    chapterIndex: number;
+    feedbackText: string;
+    applyToFuture: boolean;
+  }) => Promise<void>;
   onUpdateReaderSettings: (next: ReaderSettings) => void;
   onOpenApiSettings: () => void;
   onGoToLibrary: () => void;
@@ -80,10 +97,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   hasApiKey,
   activeModel,
   activeThinkingLevel,
+  chapterFeedbacks,
   onSelectChapter,
   onTranslateChapter,
   onStopTranslating,
   onSaveManualEdit,
+  onSaveFeedback,
+  onToggleFeedbackResolved,
+  onDeleteFeedback,
+  onSaveAndRetranslate,
   onUpdateReaderSettings,
   onOpenApiSettings,
   onGoToLibrary,
@@ -215,6 +237,25 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   {isEditing ? <Check className="w-4 h-4 text-emerald-600" /> : <Edit3 className="w-4 h-4" />}
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById('chapter-feedback-panel');
+                  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                aria-label="Chapter feedback"
+                className={`px-2 py-1.5 min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center gap-1 text-xs font-mono tabular-nums hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer ${
+                  chapterFeedbacks.length > 0
+                    ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                    : theme.muted
+                }`}
+              >
+                <MessageSquareText className="w-4 h-4" />
+                {chapterFeedbacks.length > 0 && (
+                  <span>{chapterFeedbacks.length}</span>
+                )}
+              </button>
 
               <button
                 type="button"
@@ -388,10 +429,25 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           </div>
         )}
 
+        {/* Per-Chapter Translation Feedback Panel */}
+        <ChapterFeedbackPanel
+          chapter={chapter}
+          feedbacks={chapterFeedbacks}
+          hasApiKey={hasApiKey}
+          isTranslating={isTranslatingSingle}
+          themeSurface={theme.surface}
+          themeBorder={theme.border}
+          themeMuted={theme.muted}
+          onSaveFeedback={onSaveFeedback}
+          onToggleResolved={onToggleFeedbackResolved}
+          onDeleteFeedback={onDeleteFeedback}
+          onSaveAndRetranslate={onSaveAndRetranslate}
+        />
+
         {/* Thumb-Friendly Bottom Chapter Navigation & Action Bar */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`mt-10 pt-5 border-t border-current/15 flex items-center justify-between gap-2`}
+          className={`mt-8 pt-5 border-t border-current/15 flex items-center justify-between gap-2`}
         >
           <button
             type="button"

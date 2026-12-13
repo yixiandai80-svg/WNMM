@@ -28,6 +28,19 @@ export interface ApiSettings {
   delayBetweenBatchMs: number;
 }
 
+export interface SavedApiProfile {
+  id: string;
+  name: string;
+  family?: ModelFamily;
+  provider: ProviderMode;
+  baseUrl: string;
+  apiKey: string;
+  model?: string;
+  thinkingLevel?: ThinkingOption;
+  useStreaming?: boolean;
+  updatedAt: number;
+}
+
 export type GlossaryCategory = 'character' | 'item' | 'skill' | 'location' | 'term';
 
 export interface GlossaryEntry {
@@ -66,6 +79,20 @@ export interface ChapterRecord {
   translatedText?: string;
   status: 'untranslated' | 'translating' | 'translated' | 'error';
   errorMessage?: string;
+  updatedAt: number;
+}
+
+export interface ChapterFeedback {
+  id: string;
+  bookId: string;
+  chapterIndex: number;
+  chapterNumber: number;
+  chapterTitle: string;
+  translatedTitle?: string;
+  feedbackText: string;
+  applyToFuture?: boolean;
+  resolved?: boolean;
+  createdAt: number;
   updatedAt: number;
 }
 

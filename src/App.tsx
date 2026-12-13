@@ -10,22 +10,28 @@ import type {
   ApiSettings,
   AppTab,
   BookMeta,
+  ChapterFeedback,
   ChapterRecord,
   GlossaryEntry,
   ReaderSettings,
+  SavedApiProfile,
 } from './types/novel';
 import {
   DEFAULT_API_SETTINGS,
   DEFAULT_READER_SETTINGS,
   deleteBookCompletely,
+  deleteChapterFeedback,
   deleteGlossaryEntry,
   getAllBooks,
   getChaptersByBook,
+  getFeedbacksByBook,
   getGlossaryByBook,
   getPreference,
   replaceBookChapters,
+  replaceBookFeedbacks,
   saveBookMeta,
   saveChapter,
+  saveChapterFeedback,
   saveChaptersBulk,
   saveGlossaryEntries,
   setPreference,
@@ -77,10 +83,12 @@ export default function App() {
   const [activeBookId, setActiveBookId] = useState<string | null>(null);
   const [chapters, setChapters] = useState<ChapterRecord[]>([]);
   const [glossary, setGlossary] = useState<GlossaryEntry[]>([]);
+  const [feedbacks, setFeedbacks] = useState<ChapterFeedback[]>([]);
   const [activeTab, setActiveTab] = useState<AppTab>('library');
   const [currentChapterIndex, setCurrentChapterIndex] = useState(0);
 
   const [apiSettings, setApiSettings] = useState<ApiSettings>(DEFAULT_API_SETTINGS);
+  const [savedApiProfiles, setSavedApiProfiles] = useState<SavedApiProfile[]>([]);
   const [readerSettings, setReaderSettings] = useState<ReaderSettings>(DEFAULT_READER_SETTINGS);
   const [showApiModal, setShowApiModal] = useState(false);
   const [showCreateBookModal, setShowCreateBookModal] = useState(false);
@@ -118,6 +126,8 @@ export default function App() {
   chaptersRef.current = chapters;
   const glossaryRef = useRef<GlossaryEntry[]>([]);
   glossaryRef.current = glossary;
+  const feedbacksRef = useRef<ChapterFeedback[]>([]);
+  feedbacksRef.current = feedbacks;
   const booksRef = useRef<BookMeta[]>([]);
   booksRef.current = books;
 
@@ -138,16 +148,18 @@ export default function App() {
     let mounted = true;
     (async () => {
       try {
-        const [loadedBooks, savedApi, savedReader, savedActiveBookId] =
+        const [loadedBooks, savedApi, savedProfiles, savedReader, savedActiveBookId] =
           await Promise.all([
             getAllBooks(),
             getPreference<ApiSettings>('apiSettings', DEFAULT_API_SETTINGS),
+            getPreference<SavedApiProfile[]>('savedApiProfiles', []),
             getPreference<ReaderSettings>('readerSettings', DEFAULT_READER_SETTINGS),
             getPreference<string | null>('activeBookId', null),
           ]);
 
         if (!mounted) return;
         setApiSettings({ ...DEFAULT_API_SETTINGS, ...savedApi });
+        setSavedApiProfiles(Array.isArray(savedProfiles) ? savedProfiles : []);
         setReaderSettings({ ...DEFAULT_READER_SETTINGS, ...savedReader });
         setBooks(loadedBooks);
 
@@ -156,13 +168,15 @@ export default function App() {
         if (targetBook) {
           setActiveBookId(targetBook.id);
           setCurrentChapterIndex(targetBook.lastReadChapterIndex || 0);
-          const [chList, gList] = await Promise.all([
+          const [chList, gList, fList] = await Promise.all([
             getChaptersByBook(targetBook.id),
             getGlossaryByBook(targetBook.id),
+            getFeedbacksByBook(targetBook.id),
           ]);
           if (mounted) {
             setChapters(chList);
             setGlossary(gList);
+            setFeedbacks(fList);
           }
         }
       } catch (err) {
@@ -186,12 +200,14 @@ export default function App() {
     await setPreference('activeBookId', bookId);
     const targetBook = booksRef.current.find((b) => b.id === bookId);
     setCurrentChapterIndex(targetBook?.lastReadChapterIndex || 0);
-    const [chList, gList] = await Promise.all([
+    const [chList, gList, fList] = await Promise.all([
       getChaptersByBook(bookId),
       getGlossaryByBook(bookId),
+      getFeedbacksByBook(bookId),
     ]);
     setChapters(chList);
     setGlossary(gList);
+    setFeedbacks(fList);
   }, [batchState.running, showToast]);
 
   const handleUploadEpub = async (file: File) => {
@@ -236,6 +252,8 @@ export default function App() {
       setActiveBookId(bookId);
       setChapters(chapterRecords);
       setGlossary([]);
+      setFeedbacks([]);
+      feedbacksRef.current = [];
       setCurrentChapterIndex(0);
       showToast(`Imported "${newBook.title}" (${newBook.totalChapters} chapters).`);
     } catch (err) {
@@ -278,6 +296,8 @@ export default function App() {
     chaptersRef.current = [];
     setGlossary([]);
     glossaryRef.current = [];
+    setFeedbacks([]);
+    feedbacksRef.current = [];
     setCurrentChapterIndex(0);
     setActiveTab('library');
     setEditingManualChapter(null);
@@ -343,6 +363,18 @@ export default function App() {
     );
     chaptersRef.current = nextChapters;
     setChapters(nextChapters);
+    const touchedFeedbacks = feedbacksRef.current
+      .filter((f) => f.chapterIndex === chapterIndex && f.chapterTitle !== draft.title)
+      .map((f) => ({ ...f, chapterTitle: draft.title }));
+    if (touchedFeedbacks.length > 0) {
+      await Promise.all(touchedFeedbacks.map((f) => saveChapterFeedback(f)));
+      const nextFeedbacks = feedbacksRef.current.map((f) => {
+        const hit = touchedFeedbacks.find((t) => t.id === f.id);
+        return hit || f;
+      });
+      feedbacksRef.current = nextFeedbacks;
+      setFeedbacks(nextFeedbacks);
+    }
     showToast(`Updated Chapter ${updatedChapter.chapterNumber}.`);
   };
 
@@ -364,6 +396,21 @@ export default function App() {
       }));
 
     await replaceBookChapters(activeBook.id, remaining);
+
+    const nextFeedbacks = feedbacksRef.current
+      .filter((f) => f.bookId === activeBook.id && f.chapterIndex !== chapterIndex)
+      .map((f) =>
+        f.chapterIndex > chapterIndex
+          ? {
+              ...f,
+              chapterIndex: f.chapterIndex - 1,
+              chapterNumber: f.chapterIndex,
+            }
+          : f
+      );
+    await replaceBookFeedbacks(activeBook.id, nextFeedbacks);
+    feedbacksRef.current = nextFeedbacks;
+    setFeedbacks(nextFeedbacks);
 
     const translatedCount = remaining.filter((c) => c.status === 'translated').length;
     const clampedIndex =
@@ -404,16 +451,20 @@ export default function App() {
       setActiveBookId(next ? next.id : null);
       await setPreference('activeBookId', next ? next.id : null);
       if (next) {
-        const [chList, gList] = await Promise.all([
+        const [chList, gList, fList] = await Promise.all([
           getChaptersByBook(next.id),
           getGlossaryByBook(next.id),
+          getFeedbacksByBook(next.id),
         ]);
         setChapters(chList);
         setGlossary(gList);
+        setFeedbacks(fList);
         setCurrentChapterIndex(next.lastReadChapterIndex || 0);
       } else {
         setChapters([]);
         setGlossary([]);
+        setFeedbacks([]);
+        feedbacksRef.current = [];
         setCurrentChapterIndex(0);
       }
     }
@@ -476,6 +527,14 @@ export default function App() {
       const previousTranslatedChapter =
         prevChapter && prevChapter.translatedText?.trim() ? prevChapter : null;
 
+      const bookFeedbacks = feedbacksRef.current.filter((f) => f.bookId === book.id);
+      const currentChapterFeedbacks = bookFeedbacks.filter(
+        (f) => f.chapterIndex === chapterIndex && !f.resolved
+      );
+      const otherBookFeedbacks = bookFeedbacks.filter(
+        (f) => f.chapterIndex !== chapterIndex && f.applyToFuture !== false && !f.resolved
+      );
+
       const { systemInstruction, userPrompt } = buildChapterTranslationPrompts({
         bookTitle: book.title,
         currentChapter: target,
@@ -483,6 +542,8 @@ export default function App() {
         glossary: glossaryRef.current.filter((g) => g.bookId === book.id),
         styleReferenceText: book.styleReferenceText,
         customBookNotes: book.customBookNotes,
+        currentChapterFeedbacks,
+        bookFeedbackNotes: otherBookFeedbacks,
       });
 
       const translatedText = await streamTranslateChapter({
@@ -747,6 +808,28 @@ export default function App() {
     showToast('API settings saved.');
   };
 
+  const handleSaveApiProfile = async (profile: SavedApiProfile) => {
+    setSavedApiProfiles((prev) => {
+      const exists = prev.some((p) => p.id === profile.id);
+      const next = exists
+        ? prev.map((p) => (p.id === profile.id ? profile : p))
+        : [profile, ...prev];
+      const sorted = [...next].sort((a, b) => b.updatedAt - a.updatedAt);
+      void setPreference('savedApiProfiles', sorted);
+      return sorted;
+    });
+    showToast(`Saved API profile "${profile.name}".`);
+  };
+
+  const handleDeleteApiProfile = async (id: string) => {
+    setSavedApiProfiles((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      void setPreference('savedApiProfiles', next);
+      return next;
+    });
+    showToast('Removed saved API profile.');
+  };
+
   const handleUpdateReaderSettings = async (next: ReaderSettings) => {
     setReaderSettings(next);
     await setPreference('readerSettings', next);
@@ -764,6 +847,89 @@ export default function App() {
   const handleDeleteGlossaryEntry = async (id: string) => {
     await deleteGlossaryEntry(id);
     setGlossary((prev) => prev.filter((g) => g.id !== id));
+  };
+
+  const handleSaveChapterFeedback = async (params: {
+    chapterIndex: number;
+    feedbackText: string;
+    applyToFuture: boolean;
+    existingId?: string;
+  }): Promise<ChapterFeedback | null> => {
+    if (!activeBook) return null;
+    const ch = chaptersRef.current[params.chapterIndex];
+    if (!ch) return null;
+    const now = Date.now();
+    const existing = params.existingId
+      ? feedbacksRef.current.find((f) => f.id === params.existingId)
+      : undefined;
+
+    const entry: ChapterFeedback = existing
+      ? {
+          ...existing,
+          chapterTitle: ch.title,
+          translatedTitle: ch.translatedTitle,
+          feedbackText: params.feedbackText.trim(),
+          applyToFuture: params.applyToFuture,
+          updatedAt: now,
+        }
+      : {
+          id: `fb_${activeBook.id}_${ch.index}_${now}_${Math.random().toString(36).slice(2, 6)}`,
+          bookId: activeBook.id,
+          chapterIndex: ch.index,
+          chapterNumber: ch.chapterNumber,
+          chapterTitle: ch.title,
+          translatedTitle: ch.translatedTitle,
+          feedbackText: params.feedbackText.trim(),
+          applyToFuture: params.applyToFuture,
+          resolved: false,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+    await saveChapterFeedback(entry);
+    const nextFeedbacks = existing
+      ? feedbacksRef.current.map((f) => (f.id === entry.id ? entry : f))
+      : [entry, ...feedbacksRef.current];
+    feedbacksRef.current = nextFeedbacks;
+    setFeedbacks(nextFeedbacks);
+    showToast(
+      existing
+        ? `Updated feedback for Ch. ${ch.chapterNumber}.`
+        : `Saved feedback for Ch. ${ch.chapterNumber}.`
+    );
+    return entry;
+  };
+
+  const handleToggleFeedbackResolved = async (entry: ChapterFeedback) => {
+    const updated: ChapterFeedback = {
+      ...entry,
+      resolved: !entry.resolved,
+      updatedAt: Date.now(),
+    };
+    await saveChapterFeedback(updated);
+    const nextFeedbacks = feedbacksRef.current.map((f) =>
+      f.id === updated.id ? updated : f
+    );
+    feedbacksRef.current = nextFeedbacks;
+    setFeedbacks(nextFeedbacks);
+  };
+
+  const handleDeleteChapterFeedback = async (id: string) => {
+    await deleteChapterFeedback(id);
+    const nextFeedbacks = feedbacksRef.current.filter((f) => f.id !== id);
+    feedbacksRef.current = nextFeedbacks;
+    setFeedbacks(nextFeedbacks);
+    showToast('Feedback removed.');
+  };
+
+  const handleSaveFeedbackAndRetranslate = async (params: {
+    chapterIndex: number;
+    feedbackText: string;
+    applyToFuture: boolean;
+  }) => {
+    const saved = await handleSaveChapterFeedback(params);
+    if (!saved) return;
+    await handleTranslateSingleChapter(params.chapterIndex);
   };
 
   const handleAttachStyleReference = async (
@@ -878,6 +1044,7 @@ export default function App() {
           <LibraryView
             book={activeBook}
             chapters={chapters}
+            feedbacks={feedbacks}
             isParsing={isParsing}
             parseProgress={parseProgress}
             onUploadEpub={handleUploadEpub}
@@ -895,6 +1062,8 @@ export default function App() {
             onAttachStyleReference={handleAttachStyleReference}
             onClearStyleReference={handleClearStyleReference}
             onUpdateBookNotes={handleUpdateBookNotes}
+            onToggleFeedbackResolved={handleToggleFeedbackResolved}
+            onDeleteFeedback={handleDeleteChapterFeedback}
           />
         )}
 
@@ -910,10 +1079,17 @@ export default function App() {
             hasApiKey={Boolean(apiSettings.apiKey.trim())}
             activeModel={apiSettings.model}
             activeThinkingLevel={apiSettings.thinkingLevel}
+            chapterFeedbacks={feedbacks.filter(
+              (f) => f.chapterIndex === currentChapterIndex
+            )}
             onSelectChapter={handleOpenChapter}
             onTranslateChapter={handleTranslateSingleChapter}
             onStopTranslating={handleStopSingle}
             onSaveManualEdit={handleSaveManualEdit}
+            onSaveFeedback={handleSaveChapterFeedback}
+            onToggleFeedbackResolved={handleToggleFeedbackResolved}
+            onDeleteFeedback={handleDeleteChapterFeedback}
+            onSaveAndRetranslate={handleSaveFeedbackAndRetranslate}
             onUpdateReaderSettings={handleUpdateReaderSettings}
             onOpenApiSettings={() => setShowApiModal(true)}
             onGoToLibrary={() => setActiveTab('library')}
@@ -978,8 +1154,11 @@ export default function App() {
       <ApiSettingsModal
         isOpen={showApiModal}
         settings={apiSettings}
+        savedProfiles={savedApiProfiles}
         onClose={() => setShowApiModal(false)}
         onSave={handleSaveApiSettings}
+        onSaveProfile={handleSaveApiProfile}
+        onDeleteProfile={handleDeleteApiProfile}
       />
 
       {/* Create Custom Book Modal */}

@@ -8,16 +8,20 @@ import {
   Download,
   Edit3,
   FileText,
+  MessageSquareText,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
+  Trash2,
   Upload,
 } from 'lucide-react';
-import type { BookMeta, ChapterRecord } from '../types/novel';
+import type { BookMeta, ChapterFeedback, ChapterRecord } from '../types/novel';
 
 interface LibraryViewProps {
   book: BookMeta | null;
   chapters: ChapterRecord[];
+  feedbacks: ChapterFeedback[];
   isParsing: boolean;
   parseProgress: { percent: number; message: string } | null;
   onUploadEpub: (file: File) => void;
@@ -29,6 +33,8 @@ interface LibraryViewProps {
   onAttachStyleReference: (bookId: string, fileName: string, content: string) => void;
   onClearStyleReference: (bookId: string) => void;
   onUpdateBookNotes: (bookId: string, notes: string) => void;
+  onToggleFeedbackResolved: (entry: ChapterFeedback) => void;
+  onDeleteFeedback: (id: string) => void;
 }
 
 const PAGE_SIZE = 100;
@@ -36,6 +42,7 @@ const PAGE_SIZE = 100;
 export const LibraryView: React.FC<LibraryViewProps> = ({
   book,
   chapters,
+  feedbacks,
   isParsing,
   parseProgress,
   onUploadEpub,
@@ -47,20 +54,46 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onAttachStyleReference,
   onClearStyleReference,
   onUpdateBookNotes,
+  onToggleFeedbackResolved,
+  onDeleteFeedback,
 }) => {
   const epubInputRef = useRef<HTMLInputElement>(null);
   const styleRefInputRef = useRef<HTMLInputElement>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'translated' | 'untranslated'>('all');
+  const [filter, setFilter] = useState<'all' | 'translated' | 'untranslated' | 'feedback'>('all');
   const [page, setPage] = useState(0);
   const [showStylePanel, setShowStylePanel] = useState(false);
+
+  const feedbackCountByIndex = useMemo(() => {
+    const map = new Map<number, { total: number; open: number }>();
+    for (const f of feedbacks) {
+      const prev = map.get(f.chapterIndex) || { total: 0, open: 0 };
+      prev.total += 1;
+      if (!f.resolved) prev.open += 1;
+      map.set(f.chapterIndex, prev);
+    }
+    return map;
+  }, [feedbacks]);
+
+  const filteredFeedbacks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return feedbacks;
+    return feedbacks.filter(
+      (f) =>
+        String(f.chapterNumber).includes(q) ||
+        f.chapterTitle.toLowerCase().includes(q) ||
+        (f.translatedTitle && f.translatedTitle.toLowerCase().includes(q)) ||
+        f.feedbackText.toLowerCase().includes(q)
+    );
+  }, [feedbacks, searchQuery]);
 
   const filteredChapters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return chapters.filter((ch) => {
       if (filter === 'translated' && ch.status !== 'translated') return false;
       if (filter === 'untranslated' && ch.status === 'translated') return false;
+      if (filter === 'feedback' && !feedbackCountByIndex.has(ch.index)) return false;
       if (!q) return true;
       return (
         String(ch.chapterNumber).includes(q) ||
@@ -68,7 +101,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         (ch.translatedTitle && ch.translatedTitle.toLowerCase().includes(q))
       );
     });
-  }, [chapters, filter, searchQuery]);
+  }, [chapters, filter, searchQuery, feedbackCountByIndex]);
 
   const totalPages = Math.max(1, Math.ceil(filteredChapters.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages - 1);
@@ -345,8 +378,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             />
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-stone-800 rounded-xl shrink-0">
-            {(['all', 'translated', 'untranslated'] as const).map((tab) => (
+          <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-stone-800 rounded-xl shrink-0 overflow-x-auto no-scrollbar">
+            {(['all', 'translated', 'untranslated', 'feedback'] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -354,20 +387,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   setFilter(tab);
                   setPage(0);
                 }}
-                className={`px-3 py-2 min-h-[36px] text-xs font-medium rounded-lg capitalize transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3 py-2 min-h-[36px] text-xs font-medium rounded-lg capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   filter === tab
                     ? 'bg-white dark:bg-stone-700 text-stone-900 dark:text-stone-100 shadow-xs'
                     : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
                 }`}
               >
-                {tab}
+                {tab === 'feedback' && feedbacks.length > 0
+                  ? `Feedback (${feedbacks.length})`
+                  : tab}
               </button>
             ))}
           </div>
         </div>
 
         {/* Fast Page Range Switcher for 1000+ chapters */}
-        {totalPages > 1 && (
+        {filter !== 'feedback' && totalPages > 1 && (
           <div className="px-3 sm:px-4 py-2.5 border-b border-stone-100 dark:border-stone-800 flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-stone-50/70 dark:bg-stone-900/50">
             {Array.from({ length: totalPages }).map((_, idx) => {
               const startNum = idx * PAGE_SIZE + 1;
@@ -390,8 +425,94 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </div>
         )}
 
-        {/* Chapter Rows */}
-        {chapters.length === 0 ? (
+        {/* Chapter Rows or Feedback Log */}
+        {filter === 'feedback' ? (
+          filteredFeedbacks.length === 0 ? (
+            <div className="p-10 text-center space-y-2">
+              <MessageSquareText className="w-8 h-8 mx-auto text-stone-300 dark:text-stone-600" />
+              <p className="text-sm font-medium text-stone-700 dark:text-stone-300">
+                No saved chapter feedback yet
+              </p>
+              <p className="text-xs text-stone-500 dark:text-stone-400 font-myanmar">
+                Reader ထဲမှာ အခန်းတစ်ခန်းပြီးတိုင်း Feedback ရေးမှတ်ထားရင် ဒီနေရာမှာ စုစည်းမြင်ရပါမယ်။
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-stone-100 dark:divide-stone-800">
+              {filteredFeedbacks.map((entry) => (
+                <div
+                  key={entry.id}
+                  className={`p-4 space-y-2 ${entry.resolved ? 'opacity-70' : ''}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onOpenChapter(entry.chapterIndex)}
+                      className="min-w-0 flex-1 text-left group cursor-pointer"
+                    >
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-stone-500 dark:text-stone-400">
+                        <span className="font-mono tabular-nums font-semibold text-amber-800 dark:text-amber-400">
+                          Ch. {entry.chapterNumber}
+                        </span>
+                        {entry.applyToFuture !== false && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>Applied to future chapters</span>
+                          </>
+                        )}
+                        {entry.resolved && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                              Resolved
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-sm font-medium text-stone-900 dark:text-stone-100 truncate font-myanmar group-hover:underline">
+                        {entry.translatedTitle || entry.chapterTitle}
+                      </p>
+                    </button>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onToggleFeedbackResolved(entry)}
+                        title={entry.resolved ? 'Reopen feedback' : 'Mark resolved'}
+                        className={`p-2 min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer ${
+                          entry.resolved
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        {entry.resolved ? (
+                          <RotateCcw className="w-4 h-4" />
+                        ) : (
+                          <CheckCircle2 className="w-4 h-4" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteFeedback(entry.id)}
+                        aria-label={`Delete feedback for Chapter ${entry.chapterNumber}`}
+                        className="p-2 min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <p
+                    className={`text-sm font-myanmar text-stone-700 dark:text-stone-300 whitespace-pre-wrap break-words leading-relaxed bg-stone-50 dark:bg-stone-800/60 px-3 py-2.5 rounded-xl ${
+                      entry.resolved ? 'line-through' : ''
+                    }`}
+                  >
+                    {entry.feedbackText}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )
+        ) : chapters.length === 0 ? (
           <div className="p-10 text-center space-y-4">
             <p className="text-sm text-stone-600 dark:text-stone-400">
               No chapters in &ldquo;{book.title}&rdquo; yet. Add a single chapter or paste multiple chapters at once.
@@ -414,6 +535,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             {visibleChapters.map((ch) => {
               const isDone = ch.status === 'translated';
               const isLastRead = ch.index === book.lastReadChapterIndex;
+              const fbInfo = feedbackCountByIndex.get(ch.index);
               return (
                 <div
                   key={ch.key}
@@ -425,7 +547,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     className="flex-1 min-w-0 pl-4 pr-2 py-3.5 min-h-[60px] flex items-center justify-between gap-3 text-left cursor-pointer"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-stone-500 dark:text-stone-400">
                         <span className="font-mono tabular-nums font-medium text-stone-700 dark:text-stone-300">
                           Ch. {ch.chapterNumber}
                         </span>
@@ -434,6 +556,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             <span aria-hidden="true">·</span>
                             <span className="text-amber-700 dark:text-amber-400 font-medium">
                               Last read
+                            </span>
+                          </>
+                        )}
+                        {fbInfo && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-medium">
+                              <MessageSquareText className="w-3 h-3" />
+                              <span>
+                                {fbInfo.open > 0
+                                  ? `${fbInfo.open} feedback`
+                                  : `${fbInfo.total} note`}
+                              </span>
                             </span>
                           </>
                         )}
@@ -487,7 +622,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         )}
 
         {/* Bottom Pagination Controls */}
-        {totalPages > 1 && (
+        {filter !== 'feedback' && totalPages > 1 && (
           <div className="px-4 py-3 border-t border-stone-200 dark:border-stone-800 flex items-center justify-between text-xs text-stone-600 dark:text-stone-400">
             <button
               type="button"

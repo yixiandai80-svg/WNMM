@@ -1,9 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Eye, EyeOff, Loader2, X, XCircle } from 'lucide-react';
+import {
+  BookmarkPlus,
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react';
 import type {
   ApiSettings,
   ModelFamily,
   ProviderMode,
+  SavedApiProfile,
   ThinkingOption,
 } from '../types/novel';
 import {
@@ -19,15 +30,39 @@ import { fetchProxyModels, testApiConnection } from '../services/translationClie
 interface ApiSettingsModalProps {
   isOpen: boolean;
   settings: ApiSettings;
+  savedProfiles: SavedApiProfile[];
   onClose: () => void;
   onSave: (next: ApiSettings) => void;
+  onSaveProfile: (profile: SavedApiProfile) => void;
+  onDeleteProfile: (id: string) => void;
+}
+
+function maskApiKey(key: string): string {
+  const clean = key.trim();
+  if (!clean) return 'No key';
+  if (clean.length <= 8) return '••••' + clean.slice(-2);
+  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+}
+
+function shortHost(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return 'Default endpoint';
+  try {
+    const u = new URL(trimmed);
+    return `${u.hostname}${u.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return trimmed;
+  }
 }
 
 export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
   isOpen,
   settings,
+  savedProfiles,
   onClose,
   onSave,
+  onSaveProfile,
+  onDeleteProfile,
 }) => {
   const [draft, setDraft] = useState<ApiSettings>(settings);
   const [family, setFamily] = useState<ModelFamily>(
@@ -44,6 +79,8 @@ export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
   const [loadingProxyModels, setLoadingProxyModels] = useState(false);
   const [proxyModels, setProxyModels] = useState<string[]>([]);
   const [proxyModelsError, setProxyModelsError] = useState<string | null>(null);
+  const [profileName, setProfileName] = useState('');
+  const [profileNotice, setProfileNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -70,6 +107,8 @@ export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
     setTestResult(null);
     setProxyModels([]);
     setProxyModelsError(null);
+    setProfileName('');
+    setProfileNotice(null);
   }, [isOpen, settings]);
 
   const familyModels = useMemo(
@@ -206,6 +245,69 @@ export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
     }
   };
 
+  const handleApplyProfile = (profile: SavedApiProfile) => {
+    const detectedFamily =
+      profile.family ||
+      inferKnownFamilyFromModel(profile.model || '') ||
+      inferFamilyFromModel(profile.model || draft.model);
+    const familyMeta = MODEL_FAMILIES.find((f) => f.id === detectedFamily)!;
+    const trimmedUrl = (profile.baseUrl || '').trim().replace(/\/+$/, '');
+    const isDirect =
+      profile.provider === familyMeta.directProvider &&
+      (!trimmedUrl || trimmedUrl === familyMeta.directBaseUrl.replace(/\/+$/, ''));
+    const nextModel = profile.model?.trim() || draft.model;
+    const inCatalog = MODEL_CATALOG.some(
+      (m) => m.family === detectedFamily && m.id === nextModel
+    );
+
+    setFamily(detectedFamily);
+    setConnectionMode(isDirect ? 'direct' : 'proxy');
+    setUseCustomModel(!inCatalog && Boolean(nextModel));
+    setDraft({
+      ...draft,
+      family: detectedFamily,
+      provider: profile.provider,
+      baseUrl: profile.baseUrl,
+      apiKey: profile.apiKey,
+      model: nextModel,
+      thinkingLevel: profile.thinkingLevel || draft.thinkingLevel,
+      useStreaming: profile.useStreaming ?? draft.useStreaming ?? true,
+    });
+    setProfileName(profile.name);
+    setTestResult(null);
+    setProxyModels([]);
+    setProxyModelsError(null);
+    setProfileNotice(`Loaded "${profile.name}". Tap Save Settings to use it.`);
+  };
+
+  const handleSaveCurrentAsProfile = () => {
+    const trimmedName = profileName.trim();
+    if (!trimmedName || !draft.apiKey.trim()) return;
+    const existing = savedProfiles.find(
+      (p) => p.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    const profile: SavedApiProfile = {
+      id:
+        existing?.id ||
+        `prof_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmedName,
+      family,
+      provider: draft.provider,
+      baseUrl: draft.baseUrl.trim(),
+      apiKey: draft.apiKey.trim(),
+      model: draft.model.trim(),
+      thinkingLevel: draft.thinkingLevel,
+      useStreaming: draft.useStreaming ?? true,
+      updatedAt: Date.now(),
+    };
+    onSaveProfile(profile);
+    setProfileNotice(
+      existing
+        ? `Updated profile "${trimmedName}".`
+        : `Saved profile "${trimmedName}" locally.`
+    );
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     onSave({ ...draft, family });
@@ -235,6 +337,99 @@ export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
         </div>
 
         <form onSubmit={handleSave} className="space-y-4">
+          {/* 0. Locally Saved API Profiles (Name + Base URL + Key) */}
+          <div className="p-3.5 rounded-2xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-stone-800/40 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-stone-700 dark:text-stone-200">
+                Saved API Profiles (Local)
+              </span>
+              {savedProfiles.length > 0 && (
+                <span className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400">
+                  {savedProfiles.length} saved
+                </span>
+              )}
+            </div>
+
+            {savedProfiles.length > 0 ? (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                {savedProfiles.map((p) => {
+                  const isActive =
+                    draft.apiKey.trim() === p.apiKey.trim() &&
+                    draft.baseUrl.trim().replace(/\/+$/, '') ===
+                      p.baseUrl.trim().replace(/\/+$/, '') &&
+                    Boolean(p.apiKey.trim());
+                  return (
+                    <div
+                      key={p.id}
+                      className={`flex items-center gap-1.5 rounded-xl border transition-colors ${
+                        isActive
+                          ? 'border-amber-600/70 bg-amber-50/80 dark:bg-amber-950/30 dark:border-amber-700/70'
+                          : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleApplyProfile(p)}
+                        className="flex-1 min-w-0 px-3 py-2 min-h-[42px] text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                            {p.name}
+                          </span>
+                          {isActive && (
+                            <Check className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-[11px] font-mono text-stone-500 dark:text-stone-400 truncate">
+                          {shortHost(p.baseUrl)} · {maskApiKey(p.apiKey)}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteProfile(p.id)}
+                        aria-label={`Delete profile ${p.name}`}
+                        className="p-2 mr-1 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                Save your current base URL &amp; API key under a name to switch quickly later.
+              </p>
+            )}
+
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="text"
+                value={profileName}
+                onChange={(e) => {
+                  setProfileName(e.target.value);
+                  if (profileNotice) setProfileNotice(null);
+                }}
+                placeholder="Profile name (e.g. Proxy 1, Backup)"
+                className="flex-1 min-w-0 px-3 py-2 min-h-[40px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs sm:text-sm"
+              />
+              <button
+                type="button"
+                disabled={!profileName.trim() || !draft.apiKey.trim()}
+                onClick={handleSaveCurrentAsProfile}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold whitespace-nowrap disabled:opacity-40 cursor-pointer"
+              >
+                <BookmarkPlus className="w-3.5 h-3.5" />
+                <span>Save Profile</span>
+              </button>
+            </div>
+            {profileNotice && (
+              <p className="text-[11px] text-amber-800 dark:text-amber-300 font-medium">
+                {profileNotice}
+              </p>
+            )}
+          </div>
+
           {/* 1. AI Family Selector */}
           <div>
             <label className="block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1.5">

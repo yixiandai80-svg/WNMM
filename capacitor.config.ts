@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.shwenovel.app',
-  appName: 'ShweNovel',
+  appName: 'MMWN',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

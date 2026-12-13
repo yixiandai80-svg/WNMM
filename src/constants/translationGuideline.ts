@@ -1,4 +1,4 @@
-import type { ChapterRecord, GlossaryEntry } from '../types/novel';
+import type { ChapterFeedback, ChapterRecord, GlossaryEntry } from '../types/novel';
 
 /**
  * Hardcoded Universal Myanmar Webnovel Translation Guideline.
@@ -78,6 +78,8 @@ export function buildChapterTranslationPrompts(params: {
   glossary: GlossaryEntry[];
   styleReferenceText?: string;
   customBookNotes?: string;
+  currentChapterFeedbacks?: ChapterFeedback[];
+  bookFeedbackNotes?: ChapterFeedback[];
 }): { systemInstruction: string; userPrompt: string } {
   const {
     bookTitle,
@@ -86,6 +88,8 @@ export function buildChapterTranslationPrompts(params: {
     glossary,
     styleReferenceText,
     customBookNotes,
+    currentChapterFeedbacks,
+    bookFeedbackNotes,
   } = params;
 
   const systemParts: string[] = [UNIVERSAL_TRANSLATION_GUIDELINE];
@@ -122,6 +126,18 @@ export function buildChapterTranslationPrompts(params: {
     );
   }
 
+  const activeBookFeedback = (bookFeedbackNotes || [])
+    .filter((f) => f.feedbackText.trim() && f.applyToFuture !== false && !f.resolved)
+    .slice(0, 20);
+  if (activeBookFeedback.length > 0) {
+    const lines = activeBookFeedback
+      .map((f) => `- (Ch. ${f.chapterNumber}): ${f.feedbackText.trim()}`)
+      .join('\n');
+    systemParts.push(
+      `\n[အသုံးပြုသူ၏ ယခင်အခန်းများမှ ဘာသာပြန်ပြင်ဆင်ချက် Feedback မှတ်တမ်း (USER FEEDBACK — အမြဲဦးစားပေးလိုက်နာရန်)]:\n${lines}`
+    );
+  }
+
   const userParts: string[] = [];
 
   if (previousTranslatedChapter?.translatedText?.trim()) {
@@ -132,6 +148,18 @@ export function buildChapterTranslationPrompts(params: {
     const prevBody = previousTranslatedChapter.translatedText.trim().slice(-12000);
     userParts.push(
       `[ယခင်အခန်း အမှတ် ${prevNum} (${prevTitle}) ၏ ဘာသာပြန်ထားပြီးသား စာသား — ဆက်စပ်မှု၊ လေသံနှင့် အခေါ်အဝေါ် ညီညွတ်စေရန်သာ အရင်ဖတ်ရှုပါ။ ဤအခန်းကို လုံးဝ ထပ်မံပြန်ဆိုခြင်း မပြုရ။]\n${prevBody}\n[ယခင်အခန်း ပြီးဆုံး]\n`
+    );
+  }
+
+  const activeChapterFeedback = (currentChapterFeedbacks || []).filter(
+    (f) => f.feedbackText.trim() && !f.resolved
+  );
+  if (activeChapterFeedback.length > 0) {
+    const lines = activeChapterFeedback
+      .map((f) => `- ${f.feedbackText.trim()}`)
+      .join('\n');
+    userParts.push(
+      `[ဤအခန်း (Chapter ${currentChapter.chapterNumber}) အတွက် အသုံးပြုသူ၏ ပြင်ဆင်ချက် Feedback များ — အတိအကျ ပြင်ဆင်ပြန်ဆိုပေးရန်]:\n${lines}`
     );
   }
 

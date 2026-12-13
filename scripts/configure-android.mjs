@@ -24,6 +24,22 @@ if (fs.existsSync(manifestPath)) {
   console.log('Updated AndroidManifest.xml');
 }
 
+// 1b. Ensure Android app display name is MMWN
+const stringsPath = path.join(androidResDir, 'values', 'strings.xml');
+if (fs.existsSync(stringsPath)) {
+  let stringsXml = fs.readFileSync(stringsPath, 'utf8');
+  stringsXml = stringsXml.replace(
+    /<string name="app_name">[^<]*<\/string>/,
+    '<string name="app_name">MMWN</string>'
+  );
+  stringsXml = stringsXml.replace(
+    /<string name="title_activity_main">[^<]*<\/string>/,
+    '<string name="title_activity_main">MMWN</string>'
+  );
+  fs.writeFileSync(stringsPath, stringsXml, 'utf8');
+  console.log('Updated Android app display name to MMWN');
+}
+
 // 2. Sync ShweNovel launcher icons into mipmap-* folders
 const iconAny = path.join(rootDir, 'public', 'pwa-512x512.png');
 const iconMaskable = path.join(rootDir, 'public', 'pwa-maskable-512x512.png');

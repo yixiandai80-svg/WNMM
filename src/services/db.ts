@@ -1,13 +1,14 @@
 import type {
   ApiSettings,
   BookMeta,
+  ChapterFeedback,
   ChapterRecord,
   GlossaryEntry,
   ReaderSettings,
 } from '../types/novel';
 
 const DB_NAME = 'ShweNovelDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -27,6 +28,10 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('preferences')) {
         db.createObjectStore('preferences', { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains('feedbacks')) {
+        const fStore = db.createObjectStore('feedbacks', { keyPath: 'id' });
+        fStore.createIndex('by_bookId', 'bookId', { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -156,18 +161,80 @@ export async function deleteGlossaryEntry(id: string): Promise<void> {
   });
 }
 
+export async function getFeedbacksByBook(bookId: string): Promise<ChapterFeedback[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('feedbacks', 'readonly');
+    const index = tx.objectStore('feedbacks').index('by_bookId');
+    const req = index.getAll(IDBKeyRange.only(bookId));
+    req.onsuccess = () => {
+      const list = (req.result as ChapterFeedback[]).sort(
+        (a, b) => b.updatedAt - a.updatedAt
+      );
+      resolve(list);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveChapterFeedback(entry: ChapterFeedback): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('feedbacks', 'readwrite');
+    tx.objectStore('feedbacks').put(entry);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function replaceBookFeedbacks(
+  bookId: string,
+  nextFeedbacks: ChapterFeedback[]
+): Promise<void> {
+  const existing = await getFeedbacksByBook(bookId);
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('feedbacks', 'readwrite');
+    const store = tx.objectStore('feedbacks');
+    for (const f of existing) {
+      store.delete(f.id);
+    }
+    for (const f of nextFeedbacks) {
+      store.put(f);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function deleteChapterFeedback(id: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('feedbacks', 'readwrite');
+    tx.objectStore('feedbacks').delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function deleteBookCompletely(bookId: string): Promise<void> {
   const db = await openDb();
   const chapters = await getChaptersByBook(bookId);
   const glossary = await getGlossaryByBook(bookId);
+  const feedbacks = await getFeedbacksByBook(bookId);
 
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['books', 'chapters', 'glossary'], 'readwrite');
+    const tx = db.transaction(
+      ['books', 'chapters', 'glossary', 'feedbacks'],
+      'readwrite'
+    );
     tx.objectStore('books').delete(bookId);
     const chStore = tx.objectStore('chapters');
     for (const ch of chapters) chStore.delete(ch.key);
     const gStore = tx.objectStore('glossary');
     for (const g of glossary) gStore.delete(g.id);
+    const fStore = tx.objectStore('feedbacks');
+    for (const f of feedbacks) fStore.delete(f.id);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
