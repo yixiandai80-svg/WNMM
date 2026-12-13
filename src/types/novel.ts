@@ -66,6 +66,7 @@ export interface BookMeta {
   styleReferenceName?: string;
   styleReferenceText?: string;
   customBookNotes?: string;
+  syncKey?: string;
 }
 
 export interface ChapterRecord {

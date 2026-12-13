@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   BookText,
+  Cloud,
   Layers,
   ListOrdered,
+  Loader2,
   Sliders,
 } from 'lucide-react';
 import type {
@@ -58,6 +60,21 @@ import {
   OfflineIndicator,
   PWAInstallButton,
 } from './components/PWAInstallButton';
+import { useAuth } from './components/AuthContext';
+import { AccountSyncModal } from './components/AccountSyncModal';
+import {
+  computeBookSyncKey,
+  deleteCloudFeedback,
+  deleteCloudGlossaryEntry,
+  pushBookMetadata,
+  pushFeedback,
+  pushGlossaryEntries,
+  pushSyncedChapter,
+  restoreBookFromCloudOnImport,
+  syncBookWithCloud,
+  type SyncResultSummary,
+} from './services/cloudSync';
+import firebaseConfig from '../firebase-applet-config.json';
 
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -121,6 +138,15 @@ export default function App() {
   const [pendingDeleteBookId, setPendingDeleteBookId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const { user } = useAuth();
+  const [showAccountModal, setShowAccountModal] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const notesSyncTimerRef = useRef<number | null>(null);
+  const userRef = useRef(user);
+  userRef.current = user;
+
   // Refs to ensure sequential batch loops always read latest chapters & glossary
   const chaptersRef = useRef<ChapterRecord[]>([]);
   chaptersRef.current = chapters;
@@ -135,8 +161,77 @@ export default function App() {
     setToast(msg);
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 4000);
+    }, 4500);
   }, []);
+
+  const formatSyncError = useCallback((err: unknown): string => {
+    let raw = err instanceof Error ? err.message : String(err);
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed?.error) raw = parsed.error;
+    } catch {
+      // keep raw
+    }
+    if (raw.includes('Quota exceeded') || raw.includes('Free daily')) {
+      return `Firestore daily quota exceeded (resets midnight Pacific). Upgrade: https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+    }
+    return raw;
+  }, []);
+
+  const getBookSyncKey = useCallback((book: BookMeta, chList?: ChapterRecord[]) => {
+    return book.syncKey || computeBookSyncKey(book.title, book.author, chList?.[0]?.title);
+  }, []);
+
+  const handleSyncActiveBook = useCallback(async (): Promise<SyncResultSummary | null> => {
+    const activeUid = userRef.current?.uid;
+    const book = booksRef.current.find((b) => b.id === activeBookId);
+    if (!activeUid || !book) return null;
+
+    setIsSyncing(true);
+    setLastSyncError(null);
+    try {
+      const result = await syncBookWithCloud({
+        uid: activeUid,
+        book,
+        chapters: chaptersRef.current,
+        glossary: glossaryRef.current.filter((g) => g.bookId === book.id),
+        feedbacks: feedbacksRef.current.filter((f) => f.bookId === book.id),
+      });
+
+      if (result.mergedChapters) {
+        await saveChaptersBulk(result.mergedChapters.filter((c) => c.status === 'translated'));
+        chaptersRef.current = result.mergedChapters;
+        setChapters(result.mergedChapters);
+      }
+      if (result.mergedGlossary) {
+        await saveGlossaryEntries(result.mergedGlossary);
+        glossaryRef.current = result.mergedGlossary;
+        setGlossary(result.mergedGlossary);
+      }
+      if (result.mergedFeedbacks) {
+        await replaceBookFeedbacks(book.id, result.mergedFeedbacks);
+        feedbacksRef.current = result.mergedFeedbacks;
+        setFeedbacks(result.mergedFeedbacks);
+      }
+      if (result.mergedBook) {
+        await saveBookMeta(result.mergedBook);
+        booksRef.current = booksRef.current.map((b) =>
+          b.id === result.mergedBook!.id ? result.mergedBook! : b
+        );
+        setBooks(booksRef.current);
+      }
+
+      setLastSyncedAt(Date.now());
+      return result;
+    } catch (err) {
+      const msg = formatSyncError(err);
+      setLastSyncError(msg);
+      showToast(`Sync failed: ${msg}`);
+      return null;
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [activeBookId, formatSyncError, showToast]);
 
   // Sync night reader theme with Tailwind dark variant for comfortable dark-room usage
   useEffect(() => {
@@ -220,8 +315,13 @@ export default function App() {
       });
 
       const bookId = `book_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const syncKey = computeBookSyncKey(
+        parsed.title,
+        parsed.author,
+        parsed.chapters[0]?.title
+      );
       const now = Date.now();
-      const newBook: BookMeta = {
+      let newBook: BookMeta = {
         id: bookId,
         title: parsed.title,
         author: parsed.author,
@@ -230,9 +330,10 @@ export default function App() {
         lastReadChapterIndex: 0,
         createdAt: now,
         updatedAt: now,
+        syncKey,
       };
 
-      const chapterRecords: ChapterRecord[] = parsed.chapters.map((ch) => ({
+      let chapterRecords: ChapterRecord[] = parsed.chapters.map((ch) => ({
         key: `${bookId}::${ch.index}`,
         bookId,
         index: ch.index,
@@ -243,19 +344,77 @@ export default function App() {
         updatedAt: now,
       }));
 
+      let restoredGlossary: GlossaryEntry[] = [];
+      let restoredFeedbacks: ChapterFeedback[] = [];
+      let restoreSummaryMsg = '';
+
+      if (userRef.current?.uid) {
+        setParseProgress({ percent: 94, message: 'Checking cloud backup...' });
+        try {
+          const restored = await restoreBookFromCloudOnImport({
+            uid: userRef.current.uid,
+            book: newBook,
+            chapters: chapterRecords,
+          });
+          if (restored) {
+            const restoredMap = new Map<number, ChapterRecord>();
+            for (const ch of restored.restoredChapters) restoredMap.set(ch.index, ch);
+            chapterRecords = chapterRecords.map((ch) => restoredMap.get(ch.index) || ch);
+            restoredGlossary = restored.restoredGlossary;
+            restoredFeedbacks = restored.restoredFeedbacks;
+            const translatedCount = chapterRecords.filter(
+              (c) => c.status === 'translated'
+            ).length;
+            const clampedLastRead = Math.min(
+              Math.max(0, chapterRecords.length - 1),
+              Math.max(0, restored.cloudBook.lastReadChapterIndex)
+            );
+            newBook = {
+              ...newBook,
+              syncKey: restored.syncKey,
+              translatedCount,
+              lastReadChapterIndex: clampedLastRead,
+              customBookNotes: restored.cloudBook.customBookNotes || newBook.customBookNotes,
+              updatedAt: Math.max(now, restored.cloudBook.clientUpdatedAt || 0),
+            };
+            setLastSyncedAt(Date.now());
+            if (
+              restored.restoredChaptersCount > 0 ||
+              restored.restoredGlossaryCount > 0 ||
+              restored.restoredFeedbacksCount > 0
+            ) {
+              restoreSummaryMsg = ` · Cloud မှ ${restored.restoredChaptersCount} ခန်း၊ Glossary ${restored.restoredGlossaryCount} ခု၊ Feedback ${restored.restoredFeedbacksCount} ခု ပြန် Sync လုပ်ပြီးပါပြီ။`;
+            }
+          }
+        } catch (syncErr) {
+          console.error('Auto-restore from cloud failed:', syncErr);
+          restoreSummaryMsg = ' (Cloud restore skipped — offline or sync error.)';
+        }
+      }
+
       setParseProgress({ percent: 98, message: 'Saving chapters locally...' });
       await saveBookMeta(newBook);
       await saveChaptersBulk(chapterRecords);
+      if (restoredGlossary.length > 0) {
+        await saveGlossaryEntries(restoredGlossary);
+      }
+      if (restoredFeedbacks.length > 0) {
+        await replaceBookFeedbacks(bookId, restoredFeedbacks);
+      }
       await setPreference('activeBookId', bookId);
 
       setBooks((prev) => [...prev, newBook]);
       setActiveBookId(bookId);
       setChapters(chapterRecords);
-      setGlossary([]);
-      setFeedbacks([]);
-      feedbacksRef.current = [];
-      setCurrentChapterIndex(0);
-      showToast(`Imported "${newBook.title}" (${newBook.totalChapters} chapters).`);
+      chaptersRef.current = chapterRecords;
+      setGlossary(restoredGlossary);
+      glossaryRef.current = restoredGlossary;
+      setFeedbacks(restoredFeedbacks);
+      feedbacksRef.current = restoredFeedbacks;
+      setCurrentChapterIndex(newBook.lastReadChapterIndex || 0);
+      showToast(
+        `Imported "${newBook.title}" (${newBook.totalChapters} chapters)${restoreSummaryMsg}`
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to parse EPUB file.');
     } finally {
@@ -285,6 +444,7 @@ export default function App() {
       customBookNotes: data.customBookNotes,
       createdAt: now,
       updatedAt: now,
+      syncKey: computeBookSyncKey(data.title, data.author),
     };
 
     await saveBookMeta(newBook);
@@ -504,9 +664,27 @@ export default function App() {
         );
         setBooks(booksRef.current);
         await saveBookMeta(updatedBook);
+
+        // Background cloud sync for translated chapters only
+        const activeUid = userRef.current?.uid;
+        if (
+          activeUid &&
+          updatedChapter.status === 'translated' &&
+          updatedChapter.translatedText?.trim()
+        ) {
+          const syncKey = getBookSyncKey(updatedBook, nextChapters);
+          void pushSyncedChapter(activeUid, updatedBook, updatedChapter, syncKey)
+            .then(() => {
+              setLastSyncedAt(Date.now());
+              setLastSyncError(null);
+            })
+            .catch((err) => {
+              setLastSyncError(formatSyncError(err));
+            });
+        }
       }
     },
-    []
+    [formatSyncError, getBookSyncKey]
   );
 
   const runTranslationForChapter = useCallback(
@@ -594,12 +772,25 @@ export default function App() {
           );
           glossaryRef.current = nextGlossary;
           setGlossary(nextGlossary);
+
+          const activeUid = userRef.current?.uid;
+          if (activeUid) {
+            const latestBook =
+              booksRef.current.find((b) => b.id === book.id) || book;
+            const syncKey = getBookSyncKey(latestBook, chaptersRef.current);
+            void pushGlossaryEntries(activeUid, latestBook, extracted, syncKey)
+              .then(() => {
+                setLastSyncedAt(Date.now());
+                setLastSyncError(null);
+              })
+              .catch((err) => setLastSyncError(formatSyncError(err)));
+          }
         }
       }
 
       return true;
     },
-    [apiSettings, updateChapterAndBookCount]
+    [apiSettings, formatSyncError, getBookSyncKey, updateChapterAndBookCount]
   );
 
   const handleTranslateSingleChapter = async (index: number) => {
@@ -842,11 +1033,30 @@ export default function App() {
       if (exists) return prev.map((g) => (g.id === entry.id ? entry : g));
       return [entry, ...prev];
     });
+    const activeUid = userRef.current?.uid;
+    const book = booksRef.current.find((b) => b.id === entry.bookId);
+    if (activeUid && book) {
+      const syncKey = getBookSyncKey(book, chaptersRef.current);
+      void pushGlossaryEntries(activeUid, book, [entry], syncKey)
+        .then(() => setLastSyncedAt(Date.now()))
+        .catch((err) => setLastSyncError(formatSyncError(err)));
+    }
   };
 
   const handleDeleteGlossaryEntry = async (id: string) => {
+    const existingEntry = glossaryRef.current.find((g) => g.id === id);
     await deleteGlossaryEntry(id);
     setGlossary((prev) => prev.filter((g) => g.id !== id));
+    const activeUid = userRef.current?.uid;
+    if (activeUid && existingEntry) {
+      const book = booksRef.current.find((b) => b.id === existingEntry.bookId);
+      if (book) {
+        const syncKey = getBookSyncKey(book, chaptersRef.current);
+        void deleteCloudGlossaryEntry(activeUid, syncKey, existingEntry.source).catch(
+          (err) => setLastSyncError(formatSyncError(err))
+        );
+      }
+    }
   };
 
   const handleSaveChapterFeedback = async (params: {
@@ -892,6 +1102,13 @@ export default function App() {
       : [entry, ...feedbacksRef.current];
     feedbacksRef.current = nextFeedbacks;
     setFeedbacks(nextFeedbacks);
+    const activeUid = userRef.current?.uid;
+    if (activeUid) {
+      const syncKey = getBookSyncKey(activeBook, chaptersRef.current);
+      void pushFeedback(activeUid, activeBook, entry, syncKey)
+        .then(() => setLastSyncedAt(Date.now()))
+        .catch((err) => setLastSyncError(formatSyncError(err)));
+    }
     showToast(
       existing
         ? `Updated feedback for Ch. ${ch.chapterNumber}.`
@@ -912,13 +1129,32 @@ export default function App() {
     );
     feedbacksRef.current = nextFeedbacks;
     setFeedbacks(nextFeedbacks);
+    const activeUid = userRef.current?.uid;
+    const book = booksRef.current.find((b) => b.id === entry.bookId);
+    if (activeUid && book) {
+      const syncKey = getBookSyncKey(book, chaptersRef.current);
+      void pushFeedback(activeUid, book, updated, syncKey)
+        .then(() => setLastSyncedAt(Date.now()))
+        .catch((err) => setLastSyncError(formatSyncError(err)));
+    }
   };
 
   const handleDeleteChapterFeedback = async (id: string) => {
+    const target = feedbacksRef.current.find((f) => f.id === id);
     await deleteChapterFeedback(id);
     const nextFeedbacks = feedbacksRef.current.filter((f) => f.id !== id);
     feedbacksRef.current = nextFeedbacks;
     setFeedbacks(nextFeedbacks);
+    const activeUid = userRef.current?.uid;
+    if (activeUid && target) {
+      const book = booksRef.current.find((b) => b.id === target.bookId);
+      if (book) {
+        const syncKey = getBookSyncKey(book, chaptersRef.current);
+        void deleteCloudFeedback(activeUid, syncKey, id).catch((err) =>
+          setLastSyncError(formatSyncError(err))
+        );
+      }
+    }
     showToast('Feedback removed.');
   };
 
@@ -968,7 +1204,24 @@ export default function App() {
     if (!target) return;
     const updated = { ...target, customBookNotes: notes, updatedAt: Date.now() };
     setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
+    booksRef.current = booksRef.current.map((b) => (b.id === bookId ? updated : b));
     await saveBookMeta(updated);
+
+    // Debounced cloud sync (>= 1.5s) to stay quota-friendly
+    if (notesSyncTimerRef.current) {
+      window.clearTimeout(notesSyncTimerRef.current);
+    }
+    const activeUid = userRef.current?.uid;
+    if (activeUid) {
+      notesSyncTimerRef.current = window.setTimeout(() => {
+        const latest = booksRef.current.find((b) => b.id === bookId);
+        if (!latest || !userRef.current?.uid) return;
+        const syncKey = getBookSyncKey(latest, chaptersRef.current);
+        void pushBookMetadata(userRef.current.uid, latest, syncKey)
+          .then(() => setLastSyncedAt(Date.now()))
+          .catch((err) => setLastSyncError(formatSyncError(err)));
+      }, 1500);
+    }
   };
 
   const navItems: Array<{ id: AppTab; label: string; icon: typeof BookOpen }> = [
@@ -1010,9 +1263,33 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: Install & Primary Action */}
+          {/* Zone 3: Install, Account Sync & Primary Action */}
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => setShowAccountModal(true)}
+              aria-label="Account & Cloud Sync"
+              title={user ? `Synced as ${user.email || user.displayName || 'Account'}` : 'Sign in to sync'}
+              className="inline-flex items-center justify-center w-[38px] h-[38px] rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors shrink-0 cursor-pointer overflow-hidden"
+            >
+              {isSyncing ? (
+                <Loader2 className="w-4 h-4 animate-spin text-amber-700 dark:text-amber-400" />
+              ) : user?.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || 'Account'}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <Cloud
+                  className={`w-4 h-4 ${
+                    user ? 'text-emerald-600 dark:text-emerald-400' : ''
+                  }`}
+                />
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setShowApiModal(true)}
@@ -1149,6 +1426,20 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {/* Account & Cloud Sync Modal */}
+      <AccountSyncModal
+        isOpen={showAccountModal}
+        activeBook={activeBook}
+        activeTranslatedCount={chapters.filter((c) => c.status === 'translated').length}
+        activeGlossaryCount={glossary.length}
+        activeFeedbackCount={feedbacks.length}
+        isSyncing={isSyncing}
+        lastSyncedAt={lastSyncedAt}
+        lastSyncError={lastSyncError}
+        onClose={() => setShowAccountModal(false)}
+        onSyncNow={handleSyncActiveBook}
+      />
 
       {/* API Key, Model & Thinking Level Modal */}
       <ApiSettingsModal

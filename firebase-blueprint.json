@@ -1,0 +1,354 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private authenticated user profile metadata isolated under the owner's UID.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID matching document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name from Google account."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "User email address (strictly owner-only read)."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional avatar URL from Google account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "displayName",
+        "email",
+        "photoURL",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncedBook": {
+      "title": "Synced Book Metadata",
+      "description": "Cloud backup metadata for a book keyed deterministically by normalized title and author so re-importing the same EPUB restores progress.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "syncKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "totalChapters": {
+          "type": "integer"
+        },
+        "translatedCount": {
+          "type": "integer"
+        },
+        "lastReadChapterIndex": {
+          "type": "integer"
+        },
+        "customBookNotes": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "clientUpdatedAt": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "syncKey",
+        "title",
+        "author",
+        "totalChapters",
+        "translatedCount",
+        "lastReadChapterIndex",
+        "customBookNotes",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncedChapter": {
+      "title": "Synced Translated Chapter",
+      "description": "Stores only translated chapter text and title (never raw untranslated EPUB chapters) to keep sync fast and quota-efficient.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "syncKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "chapterNumber": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "translatedTitle": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "translatedText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["translated"]
+        },
+        "clientUpdatedAt": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "syncKey",
+        "index",
+        "chapterNumber",
+        "title",
+        "translatedTitle",
+        "translatedText",
+        "status",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncedGlossaryEntry": {
+      "title": "Synced Glossary Entry",
+      "description": "Fixed series terminology entry synced deterministically by normalized source term hash.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "syncKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "category": {
+          "type": "string",
+          "enum": ["character", "item", "skill", "location", "term"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "clientUpdatedAt": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "syncKey",
+        "id",
+        "source",
+        "target",
+        "category",
+        "notes",
+        "locked",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncedFeedback": {
+      "title": "Synced Chapter Feedback",
+      "description": "User translation feedback notes attached to specific chapters.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "syncKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chapterIndex": {
+          "type": "integer"
+        },
+        "chapterNumber": {
+          "type": "integer"
+        },
+        "chapterTitle": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "translatedTitle": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "feedbackText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "applyToFuture": {
+          "type": "boolean"
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "clientCreatedAt": {
+          "type": "number"
+        },
+        "clientUpdatedAt": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "syncKey",
+        "id",
+        "chapterIndex",
+        "chapterNumber",
+        "chapterTitle",
+        "translatedTitle",
+        "feedbackText",
+        "applyToFuture",
+        "resolved",
+        "clientCreatedAt",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated user profile."
+    },
+    "/users/{userId}/books/{syncKey}": {
+      "schema": { "$ref": "#/entities/SyncedBook" },
+      "description": "Synced book metadata keyed deterministically by normalized title and author."
+    },
+    "/users/{userId}/books/{syncKey}/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/SyncedChapter" },
+      "description": "Translated chapters synced for a book."
+    },
+    "/users/{userId}/books/{syncKey}/glossary/{entryId}": {
+      "schema": { "$ref": "#/entities/SyncedGlossaryEntry" },
+      "description": "Glossary entries synced for a book."
+    },
+    "/users/{userId}/books/{syncKey}/feedbacks/{feedbackId}": {
+      "schema": { "$ref": "#/entities/SyncedFeedback" },
+      "description": "Chapter translation feedbacks synced for a book."
+    }
+  }
+}

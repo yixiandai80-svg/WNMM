@@ -1,7 +1,9 @@
-import {Capacitor} from '@capacitor/core';
-import {createRoot} from 'react-dom/client';
-import {registerSW} from 'virtual:pwa-register';
+import { Capacitor } from '@capacitor/core';
+import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { FirebaseProvider } from './components/AuthContext.tsx';
 import './index.css';
 
 if (!Capacitor.isNativePlatform()) {
@@ -10,4 +12,10 @@ if (!Capacitor.isNativePlatform()) {
   });
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <FirebaseProvider>
+      <App />
+    </FirebaseProvider>
+  </ErrorBoundary>
+);

@@ -1,0 +1,508 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestampEpoch(val) {
+      return val is number && val >= 0 && val <= 9999999999999;
+    }
+
+    function isValidBookOwner(userId, syncKey) {
+      return get(/databases/$(database)/documents/users/$(userId)/books/$(syncKey)).data.ownerUid == request.auth.uid;
+    }
+
+    // ---- Validation Blueprints (verbatim synced with firebase-blueprint.json) ----
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'displayName',
+          'email',
+          'photoURL',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'displayName',
+          'email',
+          'photoURL',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 254
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncedBook(data, userId, syncKey) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'syncKey',
+          'title',
+          'author',
+          'totalChapters',
+          'translatedCount',
+          'lastReadChapterIndex',
+          'customBookNotes',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'syncKey',
+          'title',
+          'author',
+          'totalChapters',
+          'translatedCount',
+          'lastReadChapterIndex',
+          'customBookNotes',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && isValidId(data.syncKey)
+        && data.syncKey == syncKey
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && data.author is string && data.author.size() <= 200
+        && data.totalChapters is int && data.totalChapters >= 0 && data.totalChapters <= 20000
+        && data.translatedCount is int && data.translatedCount >= 0 && data.translatedCount <= 20000
+        && data.lastReadChapterIndex is int && data.lastReadChapterIndex >= 0 && data.lastReadChapterIndex <= 20000
+        && data.customBookNotes is string && data.customBookNotes.size() <= 10000
+        && isValidTimestampEpoch(data.clientUpdatedAt)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncedChapter(data, userId, syncKey) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'syncKey',
+          'index',
+          'chapterNumber',
+          'title',
+          'translatedTitle',
+          'translatedText',
+          'status',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'syncKey',
+          'index',
+          'chapterNumber',
+          'title',
+          'translatedTitle',
+          'translatedText',
+          'status',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && isValidId(data.syncKey)
+        && data.syncKey == syncKey
+        && data.index is int && data.index >= 0 && data.index <= 20000
+        && data.chapterNumber is int && data.chapterNumber >= 1 && data.chapterNumber <= 20001
+        && data.title is string && data.title.size() <= 400
+        && data.translatedTitle is string && data.translatedTitle.size() <= 400
+        && data.translatedText is string && data.translatedText.size() >= 1 && data.translatedText.size() <= 180000
+        && data.status is string && data.status == 'translated'
+        && isValidTimestampEpoch(data.clientUpdatedAt)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncedGlossaryEntry(data, userId, syncKey, entryId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'syncKey',
+          'id',
+          'source',
+          'target',
+          'category',
+          'notes',
+          'locked',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'syncKey',
+          'id',
+          'source',
+          'target',
+          'category',
+          'notes',
+          'locked',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && isValidId(data.syncKey)
+        && data.syncKey == syncKey
+        && isValidId(data.id)
+        && data.id == entryId
+        && data.source is string && data.source.size() >= 1 && data.source.size() <= 300
+        && data.target is string && data.target.size() >= 1 && data.target.size() <= 300
+        && data.category is string
+        && data.category in ['character', 'item', 'skill', 'location', 'term']
+        && data.notes is string && data.notes.size() <= 1000
+        && data.locked is bool
+        && isValidTimestampEpoch(data.clientUpdatedAt)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncedFeedback(data, userId, syncKey, feedbackId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'syncKey',
+          'id',
+          'chapterIndex',
+          'chapterNumber',
+          'chapterTitle',
+          'translatedTitle',
+          'feedbackText',
+          'applyToFuture',
+          'resolved',
+          'clientCreatedAt',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'syncKey',
+          'id',
+          'chapterIndex',
+          'chapterNumber',
+          'chapterTitle',
+          'translatedTitle',
+          'feedbackText',
+          'applyToFuture',
+          'resolved',
+          'clientCreatedAt',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && isValidId(data.syncKey)
+        && data.syncKey == syncKey
+        && isValidId(data.id)
+        && data.id == feedbackId
+        && data.chapterIndex is int && data.chapterIndex >= 0 && data.chapterIndex <= 20000
+        && data.chapterNumber is int && data.chapterNumber >= 1 && data.chapterNumber <= 20001
+        && data.chapterTitle is string && data.chapterTitle.size() <= 400
+        && data.translatedTitle is string && data.translatedTitle.size() <= 400
+        && data.feedbackText is string && data.feedbackText.size() >= 1 && data.feedbackText.size() <= 4000
+        && data.applyToFuture is bool
+        && data.resolved is bool
+        && isValidTimestampEpoch(data.clientCreatedAt)
+        && isValidTimestampEpoch(data.clientUpdatedAt)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- /users/{userId} (PII Isolated to Owner Only) ----
+    match /users/{userId} {
+      allow get: if isOwner(userId)
+        && isValidId(userId)
+        && (resource == null || existing().ownerUid == request.auth.uid);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'photoURL',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && existing().ownerUid == request.auth.uid;
+
+      // ---- /users/{userId}/books/{syncKey} ----
+      match /books/{syncKey} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(syncKey)
+          && (resource == null || existing().ownerUid == request.auth.uid);
+
+        allow list: if isOwner(userId)
+          && existing().ownerUid == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(syncKey)
+          && isOwner(userId)
+          && isValidSyncedBook(incoming(), userId, syncKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(syncKey)
+          && isOwner(userId)
+          && isValidSyncedBook(incoming(), userId, syncKey)
+          && existing().ownerUid == request.auth.uid
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().syncKey == existing().syncKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'author',
+            'totalChapters',
+            'translatedCount',
+            'lastReadChapterIndex',
+            'customBookNotes',
+            'clientUpdatedAt',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(syncKey)
+          && isOwner(userId)
+          && existing().ownerUid == request.auth.uid;
+
+        // ---- /users/{userId}/books/{syncKey}/chapters/{chapterId} ----
+        match /chapters/{chapterId} {
+          allow get: if isOwner(userId)
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(chapterId)
+            && (resource == null || existing().ownerUid == request.auth.uid)
+            && isValidBookOwner(userId, syncKey);
+
+          allow list: if isOwner(userId)
+            && existing().ownerUid == request.auth.uid
+            && existing().syncKey == syncKey;
+
+          allow create: if isVerifiedUser()
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(chapterId)
+            && isOwner(userId)
+            && isValidSyncedChapter(incoming(), userId, syncKey)
+            && chapterId == ('ch_' + string(incoming().index))
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && isValidBookOwner(userId, syncKey);
+
+          allow update: if isVerifiedUser()
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(chapterId)
+            && isOwner(userId)
+            && isValidSyncedChapter(incoming(), userId, syncKey)
+            && existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().syncKey == existing().syncKey
+            && incoming().index == existing().index
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'chapterNumber',
+              'title',
+              'translatedTitle',
+              'translatedText',
+              'status',
+              'clientUpdatedAt',
+              'updatedAt'
+            ])
+            && isValidBookOwner(userId, syncKey);
+
+          allow delete: if isVerifiedUser()
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(chapterId)
+            && isOwner(userId)
+            && existing().ownerUid == request.auth.uid
+            && isValidBookOwner(userId, syncKey);
+        }
+
+        // ---- /users/{userId}/books/{syncKey}/glossary/{entryId} ----
+        match /glossary/{entryId} {
+          allow get: if isOwner(userId)
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(entryId)
+            && (resource == null || existing().ownerUid == request.auth.uid)
+            && isValidBookOwner(userId, syncKey);
+
+          allow list: if isOwner(userId)
+            && existing().ownerUid == request.auth.uid
+            && existing().syncKey == syncKey;
+
+          allow create: if isVerifiedUser()
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(entryId)
+            && isOwner(userId)
+            && isValidSyncedGlossaryEntry(incoming(), userId, syncKey, entryId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && isValidBookOwner(userId, syncKey);
+
+          allow update: if isVerifiedUser()
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(entryId)
+            && isOwner(userId)
+            && isValidSyncedGlossaryEntry(incoming(), userId, syncKey, entryId)
+            && existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().syncKey == existing().syncKey
+            && incoming().id == existing().id
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'source',
+              'target',
+              'category',
+              'notes',
+              'locked',
+              'clientUpdatedAt',
+              'updatedAt'
+            ])
+            && isValidBookOwner(userId, syncKey);
+
+          allow delete: if isVerifiedUser()
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(entryId)
+            && isOwner(userId)
+            && existing().ownerUid == request.auth.uid
+            && isValidBookOwner(userId, syncKey);
+        }
+
+        // ---- /users/{userId}/books/{syncKey}/feedbacks/{feedbackId} ----
+        match /feedbacks/{feedbackId} {
+          allow get: if isOwner(userId)
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(feedbackId)
+            && (resource == null || existing().ownerUid == request.auth.uid)
+            && isValidBookOwner(userId, syncKey);
+
+          allow list: if isOwner(userId)
+            && existing().ownerUid == request.auth.uid
+            && existing().syncKey == syncKey;
+
+          allow create: if isVerifiedUser()
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(feedbackId)
+            && isOwner(userId)
+            && isValidSyncedFeedback(incoming(), userId, syncKey, feedbackId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && isValidBookOwner(userId, syncKey);
+
+          allow update: if isVerifiedUser()
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(feedbackId)
+            && isOwner(userId)
+            && isValidSyncedFeedback(incoming(), userId, syncKey, feedbackId)
+            && existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().syncKey == existing().syncKey
+            && incoming().id == existing().id
+            && incoming().clientCreatedAt == existing().clientCreatedAt
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'chapterIndex',
+              'chapterNumber',
+              'chapterTitle',
+              'translatedTitle',
+              'feedbackText',
+              'applyToFuture',
+              'resolved',
+              'clientUpdatedAt',
+              'updatedAt'
+            ])
+            && isValidBookOwner(userId, syncKey);
+
+          allow delete: if isVerifiedUser()
+            && isValidId(userId)
+            && isValidId(syncKey)
+            && isValidId(feedbackId)
+            && isOwner(userId)
+            && existing().ownerUid == request.auth.uid
+            && isValidBookOwner(userId, syncKey);
+        }
+      }
+    }
+  }
+}
