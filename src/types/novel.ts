@@ -41,7 +41,13 @@ export interface SavedApiProfile {
   updatedAt: number;
 }
 
-export type GlossaryCategory = 'character' | 'item' | 'skill' | 'location' | 'term';
+export type GlossaryCategory =
+  | 'character'
+  | 'address'
+  | 'item'
+  | 'skill'
+  | 'location'
+  | 'term';
 
 export interface GlossaryEntry {
   id: string;

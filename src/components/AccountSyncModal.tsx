@@ -118,7 +118,7 @@ export function AccountSyncModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-5">
+        <div className="p-5 pb-12 sm:pb-5 space-y-5">
           {/* Privacy Assurance */}
           <div className="flex items-start gap-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/50 p-3.5 text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
             <ShieldCheck className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
@@ -186,8 +186,7 @@ export function AccountSyncModal({
 
               {isNative && (
                 <p className="text-[11px] text-stone-500 dark:text-stone-400 text-center leading-relaxed">
-                  Note: If Google popup sign-in is blocked inside the Android WebView,
-                  use the web app browser version for cloud login.
+                  Uses native Google Sign-In on Android.
                 </p>
               )}
             </div>

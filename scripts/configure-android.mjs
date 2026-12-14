@@ -79,3 +79,130 @@ if (fs.existsSync(androidResDir) && fs.existsSync(fallbackIcon)) {
 
   console.log('Synced ShweNovel launcher icons into Android resources');
 }
+
+// 3. Configure Release Signing (only when CI provides ANDROID_KEYSTORE_PATH & credentials)
+const keystorePath = process.env.ANDROID_KEYSTORE_PATH;
+const keystorePassword = process.env.ANDROID_KEYSTORE_PASSWORD;
+const keyAlias = process.env.ANDROID_KEY_ALIAS;
+const keyPassword = process.env.ANDROID_KEY_PASSWORD;
+const versionCodeRaw = process.env.ANDROID_VERSION_CODE;
+const versionNameRaw = process.env.ANDROID_VERSION_NAME;
+
+const appGradleGroovy = path.join(rootDir, 'android', 'app', 'build.gradle');
+const appGradleKts = path.join(rootDir, 'android', 'app', 'build.gradle.kts');
+
+if (keystorePath && fs.existsSync(keystorePath) && keystorePassword && keyAlias && keyPassword) {
+  const marker = '// ShweNovel Release Signing Config';
+  if (fs.existsSync(appGradleGroovy)) {
+    let gradle = fs.readFileSync(appGradleGroovy, 'utf8');
+    if (!gradle.includes(marker)) {
+      const versionLines = [
+        versionCodeRaw && /^\d+$/.test(versionCodeRaw.trim())
+          ? `        versionCode ${versionCodeRaw.trim()}`
+          : '',
+        versionNameRaw ? `        versionName "${versionNameRaw.trim()}"` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const signingBlock = `
+${marker}
+android {
+    signingConfigs {
+        release {
+            storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
+            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }${versionLines ? `\n    defaultConfig {\n${versionLines}\n    }` : ''}
+}
+`;
+      gradle = `${gradle.trimEnd()}\n${signingBlock}`;
+      fs.writeFileSync(appGradleGroovy, gradle, 'utf8');
+      console.log('Configured release signing in android/app/build.gradle');
+    }
+  } else if (fs.existsSync(appGradleKts)) {
+    let gradleKts = fs.readFileSync(appGradleKts, 'utf8');
+    if (!gradleKts.includes(marker)) {
+      const signingBlock = `
+${marker}
+android {
+    signingConfigs {
+        create("release") {
+            storeFile = file(System.getenv("ANDROID_KEYSTORE_PATH"))
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
+    }
+}
+`;
+      gradleKts = `${gradleKts.trimEnd()}\n${signingBlock}`;
+      fs.writeFileSync(appGradleKts, gradleKts, 'utf8');
+      console.log('Configured release signing in android/app/build.gradle.kts');
+    }
+  }
+} else {
+  console.log('No release keystore env vars detected — keeping debug build config.');
+}
+
+// 4. Enable Google Sign-In in @capacitor-firebase/authentication
+const variablesGradlePath = path.join(rootDir, 'android', 'variables.gradle');
+if (fs.existsSync(variablesGradlePath)) {
+  let varsContent = fs.readFileSync(variablesGradlePath, 'utf8');
+  if (!varsContent.includes('rgcfaIncludeGoogle')) {
+    varsContent = varsContent.replace(
+      /ext\s*\{/,
+      'ext {\n    rgcfaIncludeGoogle = true'
+    );
+    fs.writeFileSync(variablesGradlePath, varsContent, 'utf8');
+    console.log('Enabled rgcfaIncludeGoogle = true in android/variables.gradle');
+  } else {
+    varsContent = varsContent.replace(
+      /rgcfaIncludeGoogle\s*=\s*(false|true)/,
+      'rgcfaIncludeGoogle = true'
+    );
+    fs.writeFileSync(variablesGradlePath, varsContent, 'utf8');
+  }
+}
+
+// 5. Wire google-services.json plugin when present (decoded from GOOGLE_SERVICES_JSON_BASE64 in CI)
+const googleServicesPath = path.join(rootDir, 'android', 'app', 'google-services.json');
+const rootBuildGradlePath = path.join(rootDir, 'android', 'build.gradle');
+if (fs.existsSync(googleServicesPath)) {
+  if (fs.existsSync(rootBuildGradlePath)) {
+    let rootGradle = fs.readFileSync(rootBuildGradlePath, 'utf8');
+    if (!rootGradle.includes('com.google.gms:google-services')) {
+      rootGradle = rootGradle.replace(
+        /dependencies\s*\{/,
+        "dependencies {\n        classpath 'com.google.gms:google-services:4.4.2'"
+      );
+      fs.writeFileSync(rootBuildGradlePath, rootGradle, 'utf8');
+      console.log('Added com.google.gms:google-services classpath to android/build.gradle');
+    }
+  }
+  if (fs.existsSync(appGradleGroovy)) {
+    let appGradle = fs.readFileSync(appGradleGroovy, 'utf8');
+    if (!appGradle.includes("com.google.gms.google-services")) {
+      appGradle = `${appGradle.trimEnd()}\n\napply plugin: 'com.google.gms.google-services'\n`;
+      fs.writeFileSync(appGradleGroovy, appGradle, 'utf8');
+      console.log('Applied com.google.gms.google-services plugin in android/app/build.gradle');
+    }
+  }
+} else {
+  console.log('google-services.json not found — skipping com.google.gms.google-services plugin.');
+}
+

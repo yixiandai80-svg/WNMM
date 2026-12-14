@@ -42,6 +42,8 @@ import { parseEpubFile } from './services/epubParser';
 import { exportChaptersAsEpub } from './services/epubExporter';
 import { buildChapterTranslationPrompts } from './constants/translationGuideline';
 import {
+  buildReferenceChunks,
+  extractGlossaryFromReference,
   extractGlossaryTerms,
   streamTranslateChapter,
 } from './services/translationClient';
@@ -49,7 +51,10 @@ import { BookTabsBar } from './components/BookTabsBar';
 import { LibraryView } from './components/LibraryView';
 import { ReaderView } from './components/ReaderView';
 import { BatchView, type BatchProgressState } from './components/BatchView';
-import { GlossaryView } from './components/GlossaryView';
+import {
+  GlossaryView,
+  type GlossaryImportStatus,
+} from './components/GlossaryView';
 import { ApiSettingsModal } from './components/ApiSettingsModal';
 import { CreateBookModal } from './components/CreateBookModal';
 import {
@@ -143,6 +148,8 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [glossaryImportStatus, setGlossaryImportStatus] =
+    useState<GlossaryImportStatus>({ running: false, message: '' });
   const notesSyncTimerRef = useRef<number | null>(null);
   const userRef = useRef(user);
   userRef.current = user;
@@ -1059,6 +1066,135 @@ export default function App() {
     }
   };
 
+  const handleImportGlossaryReferenceFile = async (
+    file: File,
+    saveAsStyleRef: boolean
+  ) => {
+    const book = booksRef.current.find((b) => b.id === activeBookId);
+    if (!book) return;
+    if (!apiSettings.apiKey.trim()) {
+      setShowApiModal(true);
+      return;
+    }
+
+    setGlossaryImportStatus({
+      running: true,
+      message: `Reading "${file.name}"...`,
+    });
+
+    try {
+      let fullText = '';
+      if (/\.epub$/i.test(file.name)) {
+        const parsed = await parseEpubFile(file, (pct, msg) => {
+          setGlossaryImportStatus({
+            running: true,
+            message: `Reading EPUB (${pct}%): ${msg}`,
+          });
+        });
+        fullText = parsed.chapters
+          .map((ch) => `${ch.title}\n${ch.originalText}`)
+          .join('\n\n');
+      } else {
+        fullText = await file.text();
+      }
+
+      if (!fullText.trim()) {
+        throw new Error('The selected file appears to be empty.');
+      }
+
+      if (saveAsStyleRef) {
+        await handleAttachStyleReference(
+          book.id,
+          file.name,
+          fullText.slice(0, 12000)
+        );
+      }
+
+      const chunks = buildReferenceChunks(fullText, 4, 14000);
+      let workingGlossary = glossaryRef.current.filter((g) => g.bookId === book.id);
+      const allSaved: GlossaryEntry[] = [];
+
+      for (let i = 0; i < chunks.length; i++) {
+        setGlossaryImportStatus({
+          running: true,
+          message: `Analyzing section ${i + 1} of ${chunks.length} for glossaries & character address forms...`,
+        });
+
+        const extracted = await extractGlossaryFromReference({
+          apiSettings,
+          bookId: book.id,
+          referenceText: chunks[i],
+          existingGlossary: workingGlossary,
+        });
+
+        if (extracted.length > 0) {
+          allSaved.push(...extracted);
+          const mergedMap = new Map<string, GlossaryEntry>();
+          for (const g of workingGlossary) mergedMap.set(g.id, g);
+          for (const g of extracted) mergedMap.set(g.id, g);
+          workingGlossary = Array.from(mergedMap.values()).sort(
+            (a, b) => b.updatedAt - a.updatedAt
+          );
+        }
+      }
+
+      const uniqueNew = new Map<string, GlossaryEntry>();
+      for (const item of allSaved) uniqueNew.set(item.id, item);
+      const savedList = Array.from(uniqueNew.values());
+
+      if (savedList.length > 0) {
+        await saveGlossaryEntries(savedList);
+        const mergedAllMap = new Map<string, GlossaryEntry>();
+        for (const g of glossaryRef.current) mergedAllMap.set(g.id, g);
+        for (const g of savedList) mergedAllMap.set(g.id, g);
+        const nextGlossary = Array.from(mergedAllMap.values()).sort(
+          (a, b) => b.updatedAt - a.updatedAt
+        );
+        glossaryRef.current = nextGlossary;
+        setGlossary(nextGlossary);
+
+        const activeUid = userRef.current?.uid;
+        if (activeUid) {
+          const latestBook =
+            booksRef.current.find((b) => b.id === book.id) || book;
+          const syncKey = getBookSyncKey(latestBook, chaptersRef.current);
+          void pushGlossaryEntries(activeUid, latestBook, savedList, syncKey)
+            .then(() => {
+              setLastSyncedAt(Date.now());
+              setLastSyncError(null);
+            })
+            .catch((err) => setLastSyncError(formatSyncError(err)));
+        }
+      }
+
+      const addedAddress = savedList.filter((g) => g.category === 'address').length;
+      const addedTerms = savedList.length - addedAddress;
+      const summary =
+        savedList.length > 0
+          ? `"${file.name}" မှ Glossary ${addedTerms} ခုနှင့် ဇာတ်ကောင်အခေါ်အဝေါ် ${addedAddress} ခုကို ရှာဖွေသိမ်းဆည်းပြီးပါပြီ။`
+          : `"${file.name}" မှ အသစ်ထပ်မံတွေ့ရှိသော Glossary / အခေါ်အဝေါ် မရှိပါ။`;
+
+      setGlossaryImportStatus({
+        running: false,
+        message: summary,
+        addedTerms,
+        addedAddress,
+      });
+      showToast(summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to analyze reference file.';
+      setGlossaryImportStatus({
+        running: false,
+        message: '',
+        error: msg,
+      });
+      showToast(msg);
+    }
+  };
+
   const handleSaveChapterFeedback = async (params: {
     chapterIndex: number;
     feedbackText: string;
@@ -1391,11 +1527,15 @@ export default function App() {
             book={activeBook}
             glossary={glossary}
             autoExtractEnabled={apiSettings.autoExtractGlossary}
+            hasApiKey={Boolean(apiSettings.apiKey.trim())}
+            importStatus={glossaryImportStatus}
             onToggleAutoExtract={(enabled) =>
               handleSaveApiSettings({ ...apiSettings, autoExtractGlossary: enabled })
             }
             onSaveEntry={handleSaveGlossaryEntry}
             onDeleteEntry={handleDeleteGlossaryEntry}
+            onImportReferenceFile={handleImportGlossaryReferenceFile}
+            onOpenApiSettings={() => setShowApiModal(true)}
           />
         )}
       </main>

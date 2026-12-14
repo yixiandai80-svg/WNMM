@@ -194,7 +194,7 @@ service cloud.firestore {
         && data.source is string && data.source.size() >= 1 && data.source.size() <= 300
         && data.target is string && data.target.size() >= 1 && data.target.size() <= 300
         && data.category is string
-        && data.category in ['character', 'item', 'skill', 'location', 'term']
+        && data.category in ['character', 'address', 'item', 'skill', 'location', 'term']
         && data.notes is string && data.notes.size() <= 1000
         && data.locked is bool
         && isValidTimestampEpoch(data.clientUpdatedAt)

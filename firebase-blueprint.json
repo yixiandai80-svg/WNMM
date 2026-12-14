@@ -213,7 +213,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["character", "item", "skill", "location", "term"]
+          "enum": ["character", "address", "item", "skill", "location", "term"]
         },
         "notes": {
           "type": "string",

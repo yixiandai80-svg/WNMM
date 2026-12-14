@@ -96,22 +96,41 @@ export function buildChapterTranslationPrompts(params: {
 
   // Prioritize locked / user-edited glossary entries first, then recent auto-captured ones
   if (glossary.length > 0) {
-    const sorted = [...glossary].sort((a, b) => {
-      if (a.locked && !b.locked) return -1;
-      if (!a.locked && b.locked) return 1;
-      return b.updatedAt - a.updatedAt;
-    });
-    const capped = sorted.slice(0, 350);
-    const glossaryLines = capped
-      .map(
-        (g) =>
-          `- ${g.source} => ${g.target} [${g.category}]${g.locked ? ' (USER LOCKED - MUST USE EXACTLY)' : ''}${g.notes ? ` — ${g.notes}` : ''}`
-      )
-      .join('\n');
+    const sortEntries = (list: GlossaryEntry[]) =>
+      [...list].sort((a, b) => {
+        if (a.locked && !b.locked) return -1;
+        if (!a.locked && b.locked) return 1;
+        return b.updatedAt - a.updatedAt;
+      });
 
-    systemParts.push(
-      `\n[စာစဉ် "${bookTitle}" အတွက် ပုံသေဝေါဟာရနှင့် အမည်နာမ မှတ်တမ်း (BOOK GLOSSARY — ရှေ့နောက်ညီညွတ်စွာ အတိအကျသုံးစွဲရန်)]:\n${glossaryLines}`
-    );
+    const addressEntries = sortEntries(glossary.filter((g) => g.category === 'address')).slice(0, 120);
+    const termEntries = sortEntries(glossary.filter((g) => g.category !== 'address')).slice(0, 350);
+
+    if (termEntries.length > 0) {
+      const glossaryLines = termEntries
+        .map(
+          (g) =>
+            `- ${g.source} => ${g.target} [${g.category}]${g.locked ? ' (USER LOCKED - MUST USE EXACTLY)' : ''}${g.notes ? ` — ${g.notes}` : ''}`
+        )
+        .join('\n');
+
+      systemParts.push(
+        `\n[စာစဉ် "${bookTitle}" အတွက် ပုံသေဝေါဟာရနှင့် အမည်နာမ မှတ်တမ်း (BOOK GLOSSARY — ရှေ့နောက်ညီညွတ်စွာ အတိအကျသုံးစွဲရန်)]:\n${glossaryLines}`
+      );
+    }
+
+    if (addressEntries.length > 0) {
+      const addressLines = addressEntries
+        .map(
+          (g) =>
+            `- ${g.source} => ${g.target}${g.locked ? ' (LOCKED)' : ''}${g.notes ? ` — ${g.notes}` : ''}`
+        )
+        .join('\n');
+
+      systemParts.push(
+        `\n[ဇာတ်ကောင်အချင်းချင်း အခေါ်အဝေါ်နှင့် နာမ်စားမှတ်တမ်း (CHARACTER ADDRESS & PRONOUNS — အတိအကျ လိုက်နာရန်)]:\n${addressLines}`
+      );
+    }
   }
 
   if (customBookNotes && customBookNotes.trim()) {

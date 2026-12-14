@@ -722,8 +722,8 @@ export async function nativeExtractGlossaryTerms(params: {
     .join('\n');
 
   const systemPrompt =
-    'You extract consistent proper nouns and fixed terminology from a webnovel chapter and its Burmese translation. Return ONLY valid JSON with a "terms" array.';
-  const userPrompt = `Extract ONLY NEW or important fixed proper nouns from this chapter (people/character names, special items/artifacts, skills/techniques, locations/sects/realms, cultivation ranks/titles) that are NOT already listed in Existing Glossary, or need consistency tracking.
+    'You extract consistent proper nouns, fixed terminology, and character-to-character address forms/pronouns from a webnovel chapter and its Burmese translation. Return ONLY valid JSON with a "terms" array.';
+  const userPrompt = `Extract ONLY NEW or important fixed proper nouns (people/character names, special items/artifacts, skills/techniques, locations/sects/realms, cultivation ranks/titles) AND notable character-to-character address forms / pronouns (how Character A addresses Character B and refers to self, e.g., source: "Lin Ming → Elder Sun", target: "ကျွန်တော် / ဆရာကြီး", category: "address") that are NOT already listed in Existing Glossary.
 
 Existing Glossary (skip duplicates unless a better canonical match is needed):
 ${existingList || '(none yet)'}
@@ -738,14 +738,14 @@ Return JSON strictly matching:
 {
   "terms": [
     {
-      "source": "Original name/term",
-      "target": "Burmese translation used",
-      "category": "character" | "item" | "skill" | "location" | "term",
+      "source": "Original name/term OR 'Speaker → Listener'",
+      "target": "Burmese translation used OR 'Self pronoun / Address term'",
+      "category": "character" | "address" | "item" | "skill" | "location" | "term",
       "notes": "Brief 3-6 word context"
     }
   ]
 }
-Only include genuinely recurring or notable proper nouns (max 25 terms). If none, return {"terms": []}.`;
+Only include genuinely recurring or notable entries (max 25 terms). If none, return {"terms": []}.`;
 
   let rawContent = '{"terms":[]}';
 
@@ -831,6 +831,178 @@ Only include genuinely recurring or notable proper nouns (max 25 terms). If none
   }
   const validCategories = new Set<GlossaryCategory>([
     'character',
+    'address',
+    'item',
+    'skill',
+    'location',
+    'term',
+  ]);
+
+  const toSave: GlossaryEntry[] = [];
+  for (const item of rawTerms) {
+    const source = String(item?.source || '').trim();
+    const target = String(item?.target || '').trim();
+    if (!source || !target) continue;
+    const key = source.toLowerCase();
+    const existing = existingBySource.get(key);
+    if (existing?.locked) continue;
+    if (existing && existing.target === target) continue;
+    const rawCat = String(item?.category || 'term').toLowerCase() as GlossaryCategory;
+    const category: GlossaryCategory = validCategories.has(rawCat)
+      ? rawCat
+      : 'term';
+    toSave.push({
+      id: existing
+        ? existing.id
+        : `${bookId}::${key}::${Math.random().toString(36).slice(2, 7)}`,
+      bookId,
+      source,
+      target,
+      category,
+      notes: item?.notes ? String(item.notes).trim() : existing?.notes,
+      locked: existing?.locked ?? false,
+      updatedAt: now,
+    });
+  }
+  return toSave;
+}
+
+export async function nativeExtractGlossaryFromReference(params: {
+  apiSettings: ApiSettings;
+  bookId: string;
+  referenceText: string;
+  existingGlossary: GlossaryEntry[];
+}): Promise<GlossaryEntry[]> {
+  const { apiSettings, bookId, referenceText, existingGlossary } = params;
+  if (!apiSettings.apiKey.trim()) {
+    throw new Error('API Key is required. Please add it in API Settings.');
+  }
+  if (!apiSettings.model.trim()) {
+    throw new Error('Model is required. Please select a model in API Settings.');
+  }
+
+  const trimmedKey = apiSettings.apiKey.trim();
+  const trimmedModel = apiSettings.model.trim();
+  const existingList = existingGlossary
+    .slice(0, 300)
+    .map((g) => `${g.source} => ${g.target} (${g.category})`)
+    .join('\n');
+
+  const systemPrompt =
+    'You analyze a Burmese-translated webnovel excerpt and extract both (1) proper nouns/glossary terms and (2) character-to-character address forms and pronouns (ဇာတ်ကောင်အချင်းချင်း အခေါ်အဝေါ်နှင့် နာမ်စားများ). Return ONLY valid JSON with a "terms" array.';
+  const userPrompt = `Carefully read this already-translated Burmese webnovel excerpt and extract:
+1. Proper nouns & fixed glossary entries (categories: "character", "item", "skill", "location", "term"):
+   - If the original English/Chinese name appears in the text, put it in "source" and the exact Burmese spelling in "target".
+   - If the text is Burmese-only, put the exact canonical Burmese name/term in BOTH "source" and "target" (or Pinyin/romanized in "source" ONLY when obvious — otherwise exact Burmese spelling so matching stays accurate).
+2. Character-to-character address forms, honorifics & pronouns (category: "address"):
+   - Identify every clear pair of characters interacting in dialogue.
+   - Format "source" as: "SpeakerName → ListenerName" (e.g. "လင်းမင် → အကြီးအကဲ ဆွန်း").
+   - Format "target" as: "SelfPronoun / ListenerAddress" (e.g. "ကျွန်တော် / ဆရာကြီး" or "ငါ / မင်း" or "ကျွန်မ / ရှင်").
+   - Put brief relationship/tone context in "notes" (e.g. "Respectful junior to senior", "Close friends, same age", "Teasing couple").
+
+Existing Glossary (do NOT duplicate entries that already exist with the same source & target):
+${existingList || '(none yet)'}
+
+Translated Novel Excerpt:
+${referenceText.slice(0, 16000)}
+
+Return JSON strictly matching:
+{
+  "terms": [
+    {
+      "source": "Name/Term OR 'Speaker → Listener'",
+      "target": "Burmese term OR 'Self pronoun / Address term'",
+      "category": "character" | "address" | "item" | "skill" | "location" | "term",
+      "notes": "Brief 3-8 word context"
+    }
+  ]
+}
+Extract up to 45 high-value entries (prioritizing character names, character address pairs, locations, skills, and key items). If none, return {"terms": []}.`;
+
+  let rawContent = '{"terms":[]}';
+
+  if (apiSettings.provider === 'gemini') {
+    const cleanModel = trimmedModel.replace(/^models\//, '');
+    const resp = await nativeHttpRequest({
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(trimmedKey)}`,
+      method: 'POST',
+      timeoutMs: 90_000,
+      headers: { 'Content-Type': 'application/json' },
+      data: {
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: { responseMimeType: 'application/json' },
+      },
+    });
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new Error(extractApiErrorMessage(resp.data, resp.status));
+    }
+    rawContent = extractGeminiRestText(resp.data) || '{"terms":[]}';
+  } else if (apiSettings.provider === 'anthropic') {
+    const resp = await nativeHttpRequest({
+      url: normalizeAnthropicMessagesUrl(apiSettings.baseUrl),
+      method: 'POST',
+      timeoutMs: 90_000,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': trimmedKey,
+        Authorization: `Bearer ${trimmedKey}`,
+        'anthropic-version': '2023-06-01',
+      },
+      data: {
+        model: trimmedModel,
+        max_tokens: 4096,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userPrompt }],
+      },
+    });
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new Error(extractApiErrorMessage(resp.data, resp.status));
+    }
+    const parsed = asJsonObject(resp.data);
+    const content = parsed.content as Array<Record<string, unknown>> | undefined;
+    const textBlock = Array.isArray(content)
+      ? content.find((b) => b?.type === 'text')
+      : null;
+    rawContent = String(textBlock?.text || '{"terms":[]}');
+  } else {
+    const chatUrl = normalizeOpenAIChatUrl(apiSettings.baseUrl);
+    const resp = await callOpenAIWithCompat({
+      url: chatUrl,
+      apiKey: trimmedKey,
+      model: trimmedModel,
+      systemInstruction: systemPrompt,
+      userPrompt,
+      thinkingLevel: undefined,
+      responseFormatJson: true,
+    });
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new Error(extractApiErrorMessage(resp.data, resp.status));
+    }
+    rawContent = extractOpenAIText(resp.data).text || '{"terms":[]}';
+  }
+
+  const cleaned = rawContent
+    .replace(/^```json\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  let rawTerms: Array<Record<string, unknown>> = [];
+  try {
+    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : '{"terms":[]}');
+    if (Array.isArray(parsed.terms)) rawTerms = parsed.terms;
+  } catch {
+    throw new Error('Could not parse glossary response from the model.');
+  }
+
+  const now = Date.now();
+  const existingBySource = new Map<string, GlossaryEntry>();
+  for (const g of existingGlossary) {
+    existingBySource.set(g.source.trim().toLowerCase(), g);
+  }
+  const validCategories = new Set<GlossaryCategory>([
+    'character',
+    'address',
     'item',
     'skill',
     'location',

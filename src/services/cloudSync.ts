@@ -40,6 +40,7 @@ const MAX_EPOCH = 9999999999999;
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
 const VALID_CATEGORIES = new Set<GlossaryCategory>([
   'character',
+  'address',
   'item',
   'skill',
   'location',

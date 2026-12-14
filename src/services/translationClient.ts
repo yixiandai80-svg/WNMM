@@ -5,6 +5,7 @@ import type {
   GlossaryEntry,
 } from '../types/novel';
 import {
+  nativeExtractGlossaryFromReference,
   nativeExtractGlossaryTerms,
   nativeFetchProxyModels,
   nativeTestApiConnection,
@@ -293,6 +294,7 @@ export async function extractGlossaryTerms(params: {
 
   const validCategories = new Set<GlossaryCategory>([
     'character',
+    'address',
     'item',
     'skill',
     'location',
@@ -310,6 +312,119 @@ export async function extractGlossaryTerms(params: {
     // Never overwrite user-locked glossary entries!
     if (existing?.locked) continue;
     // Skip if already recorded with identical translation
+    if (existing && existing.target === target) continue;
+
+    const rawCat = String(item?.category || 'term').toLowerCase() as GlossaryCategory;
+    const category: GlossaryCategory = validCategories.has(rawCat) ? rawCat : 'term';
+
+    toSave.push({
+      id: existing ? existing.id : `${bookId}::${key}::${Math.random().toString(36).slice(2, 7)}`,
+      bookId,
+      source,
+      target,
+      category,
+      notes: item?.notes ? String(item.notes).trim() : existing?.notes,
+      locked: existing?.locked ?? false,
+      updatedAt: now,
+    });
+  }
+
+  return toSave;
+}
+
+/**
+ * Slices a large translated reference text into evenly spaced representative chunks
+ * so character names and address forms across beginning, middle, and later chapters are covered.
+ */
+export function buildReferenceChunks(
+  fullText: string,
+  maxChunks = 4,
+  chunkSize = 14000
+): string[] {
+  const cleaned = fullText.trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= chunkSize) return [cleaned];
+
+  const totalPossible = Math.ceil(cleaned.length / chunkSize);
+  const count = Math.min(maxChunks, totalPossible);
+  if (count <= 1) return [cleaned.slice(0, chunkSize)];
+
+  const maxStart = Math.max(0, cleaned.length - chunkSize);
+  const chunks: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const start = Math.round((i / (count - 1)) * maxStart);
+    chunks.push(cleaned.slice(start, start + chunkSize));
+  }
+  return chunks;
+}
+
+export async function extractGlossaryFromReference(params: {
+  apiSettings: ApiSettings;
+  bookId: string;
+  referenceText: string;
+  existingGlossary: GlossaryEntry[];
+}): Promise<GlossaryEntry[]> {
+  if (Capacitor.isNativePlatform()) {
+    return nativeExtractGlossaryFromReference(params);
+  }
+
+  const { apiSettings, bookId, referenceText, existingGlossary } = params;
+
+  const response = await fetch('/api/translate/glossary-reference', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      provider: apiSettings.provider,
+      apiKey: apiSettings.apiKey,
+      baseUrl: apiSettings.baseUrl,
+      model: apiSettings.model,
+      referenceText,
+      existingGlossary: existingGlossary.map((g) => ({
+        source: g.source,
+        target: g.target,
+        category: g.category,
+      })),
+    }),
+  });
+
+  if (!response.ok) {
+    let errMsg = `Extraction failed (HTTP ${response.status})`;
+    try {
+      const errData = await response.json();
+      if (errData?.error) errMsg = String(errData.error);
+    } catch {
+      // ignore
+    }
+    throw new Error(errMsg);
+  }
+
+  const data = await response.json();
+  const rawTerms = Array.isArray(data?.terms) ? data.terms : [];
+  const now = Date.now();
+
+  const existingBySource = new Map<string, GlossaryEntry>();
+  for (const g of existingGlossary) {
+    existingBySource.set(g.source.trim().toLowerCase(), g);
+  }
+
+  const validCategories = new Set<GlossaryCategory>([
+    'character',
+    'address',
+    'item',
+    'skill',
+    'location',
+    'term',
+  ]);
+
+  const toSave: GlossaryEntry[] = [];
+  for (const item of rawTerms) {
+    const source = String(item?.source || '').trim();
+    const target = String(item?.target || '').trim();
+    if (!source || !target) continue;
+
+    const key = source.toLowerCase();
+    const existing = existingBySource.get(key);
+    if (existing?.locked) continue;
     if (existing && existing.target === target) continue;
 
     const rawCat = String(item?.category || 'term').toLowerCase() as GlossaryCategory;

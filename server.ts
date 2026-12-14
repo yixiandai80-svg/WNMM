@@ -1789,8 +1789,8 @@ async function startServer() {
         .join('\n');
 
       const systemPrompt =
-        'You extract consistent proper nouns and fixed terminology from a webnovel chapter and its Burmese translation. Return ONLY valid JSON with a "terms" array.';
-      const userPrompt = `Extract ONLY NEW or important fixed proper nouns from this chapter (people/character names, special items/artifacts, skills/techniques, locations/sects/realms, cultivation ranks/titles) that are NOT already listed in Existing Glossary, or need consistency tracking.
+        'You extract consistent proper nouns, fixed terminology, and character-to-character address forms/pronouns from a webnovel chapter and its Burmese translation. Return ONLY valid JSON with a "terms" array.';
+      const userPrompt = `Extract ONLY NEW or important fixed proper nouns (people/character names, special items/artifacts, skills/techniques, locations/sects/realms, cultivation ranks/titles) AND notable character-to-character address forms / pronouns (how Character A addresses Character B and refers to self, e.g., source: "Lin Ming → Elder Sun", target: "ကျွန်တော် / ဆရာကြီး", category: "address") that are NOT already listed in Existing Glossary.
 
 Existing Glossary (skip duplicates unless a better canonical match is needed):
 ${existingList || '(none yet)'}
@@ -1805,14 +1805,14 @@ Return JSON strictly matching:
 {
   "terms": [
     {
-      "source": "Original name/term",
-      "target": "Burmese translation used",
-      "category": "character" | "item" | "skill" | "location" | "term",
+      "source": "Original name/term OR 'Speaker → Listener'",
+      "target": "Burmese translation used OR 'Self pronoun / Address term'",
+      "category": "character" | "address" | "item" | "skill" | "location" | "term",
       "notes": "Brief 3-6 word context"
     }
   ]
 }
-Only include genuinely recurring or notable proper nouns (max 25 terms). If none, return {"terms": []}.`;
+Only include genuinely recurring or notable entries (max 25 terms). If none, return {"terms": []}.`;
 
       if (provider === 'gemini') {
         const ai = new GoogleGenAI({
@@ -1972,6 +1972,239 @@ Only include genuinely recurring or notable proper nouns (max 25 terms). If none
       res.json({ terms: Array.isArray(parsed.terms) ? parsed.terms : [] });
     } catch {
       res.json({ terms: [] });
+    }
+  });
+
+  // Extract glossary terms & character address forms/pronouns from an uploaded translated reference file (.txt/.epub)
+  app.post('/api/translate/glossary-reference', async (req: Request, res: Response) => {
+    try {
+      const {
+        provider,
+        apiKey,
+        baseUrl,
+        model,
+        referenceText,
+        existingGlossary,
+      } = req.body as {
+        provider?: string;
+        apiKey?: string;
+        baseUrl?: string;
+        model?: string;
+        referenceText?: string;
+        existingGlossary?: Array<{ source: string; target: string; category: string }>;
+      };
+
+      if (!apiKey || !model) {
+        res.status(400).json({ error: 'API key and model are required.' });
+        return;
+      }
+      if (!referenceText || !referenceText.trim()) {
+        res.status(400).json({ error: 'Reference text is empty.' });
+        return;
+      }
+
+      const trimmedKey = apiKey.trim();
+      const trimmedModel = model.trim();
+      const existingList = (existingGlossary || [])
+        .slice(0, 300)
+        .map((g) => `${g.source} => ${g.target} (${g.category})`)
+        .join('\n');
+
+      const systemPrompt =
+        'You analyze a Burmese-translated webnovel excerpt and extract both (1) proper nouns/glossary terms and (2) character-to-character address forms and pronouns (ဇာတ်ကောင်အချင်းချင်း အခေါ်အဝေါ်နှင့် နာမ်စားများ). Return ONLY valid JSON with a "terms" array.';
+      const userPrompt = `Carefully read this already-translated Burmese webnovel excerpt and extract:
+1. Proper nouns & fixed glossary entries (categories: "character", "item", "skill", "location", "term"):
+   - If the original English/Chinese name appears in the text, put it in "source" and the exact Burmese spelling in "target".
+   - If the text is Burmese-only, put the exact canonical Burmese name/term in BOTH "source" and "target" (or Pinyin/romanized in "source" ONLY when obvious — otherwise exact Burmese spelling so matching stays accurate).
+2. Character-to-character address forms, honorifics & pronouns (category: "address"):
+   - Identify every clear pair of characters interacting in dialogue.
+   - Format "source" as: "SpeakerName → ListenerName" (e.g. "လင်းမင် → အကြီးအကဲ ဆွန်း").
+   - Format "target" as: "SelfPronoun / ListenerAddress" (e.g. "ကျွန်တော် / ဆရာကြီး" or "ငါ / မင်း" or "ကျွန်မ / ရှင်").
+   - Put brief relationship/tone context in "notes" (e.g. "Respectful junior to senior", "Close friends, same age", "Teasing couple").
+
+Existing Glossary (do NOT duplicate entries that already exist with the same source & target):
+${existingList || '(none yet)'}
+
+Translated Novel Excerpt:
+${referenceText.slice(0, 16000)}
+
+Return JSON strictly matching:
+{
+  "terms": [
+    {
+      "source": "Name/Term OR 'Speaker → Listener'",
+      "target": "Burmese term OR 'Self pronoun / Address term'",
+      "category": "character" | "address" | "item" | "skill" | "location" | "term",
+      "notes": "Brief 3-8 word context"
+    }
+  ]
+}
+Extract up to 45 high-value entries (prioritizing character names, character address pairs, locations, skills, and key items). If none, return {"terms": []}.`;
+
+      if (provider === 'gemini') {
+        const ai = new GoogleGenAI({
+          apiKey: trimmedKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
+        const thinkingConfig = mapGeminiThinkingConfig(trimmedModel, 'low');
+        const response = await ai.models.generateContent({
+          model: trimmedModel,
+          contents: userPrompt,
+          config: {
+            systemInstruction: systemPrompt,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                terms: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      source: { type: Type.STRING },
+                      target: { type: Type.STRING },
+                      category: { type: Type.STRING },
+                      notes: { type: Type.STRING },
+                    },
+                    required: ['source', 'target', 'category'],
+                  },
+                },
+              },
+              required: ['terms'],
+            },
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+          },
+        });
+        const parsed = JSON.parse((response.text || '{"terms":[]}').trim());
+        res.json({ terms: Array.isArray(parsed.terms) ? parsed.terms : [] });
+        return;
+      }
+
+      if (provider === 'gemini-proxy') {
+        if (!baseUrl) {
+          res.status(400).json({ error: 'Proxy Base URL is required.' });
+          return;
+        }
+        const trimmedBase = baseUrl.trim().replace(/\/+$/, '');
+        const isLikelyOpenAIV1 =
+          /\/v1$/i.test(trimmedBase) && !trimmedBase.includes('googleapis.com');
+        if (!isLikelyOpenAIV1) {
+          const endpoint = normalizeGeminiProxyUrl(baseUrl, trimmedModel, false);
+          const separator = endpoint.includes('?') ? '&' : '?';
+          const upstream = await requestUpstream({
+            url: `${endpoint}${separator}key=${encodeURIComponent(trimmedKey)}`,
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': trimmedKey,
+            },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+              generationConfig: { responseMimeType: 'application/json' },
+            }),
+          });
+          const rawText = await readStreamAsText(upstream.stream);
+          if (upstream.status >= 200 && upstream.status < 300) {
+            const raw = JSON.parse(rawText);
+            const text = raw?.candidates?.[0]?.content?.parts?.[0]?.text || '{"terms":[]}';
+            const cleaned = String(text)
+              .replace(/^```json\s*/i, '')
+              .replace(/```$/i, '')
+              .trim();
+            const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+            const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : '{"terms":[]}');
+            res.json({ terms: Array.isArray(parsed.terms) ? parsed.terms : [] });
+            return;
+          }
+          if (upstream.status !== 404 && upstream.status !== 405 && upstream.status !== 400) {
+            res.status(upstream.status).json({ error: rawText.slice(0, 260) });
+            return;
+          }
+        }
+      }
+
+      if (provider === 'anthropic') {
+        const messagesUrl = normalizeAnthropicMessagesUrl(baseUrl);
+        const upstream = await requestUpstream({
+          url: messagesUrl,
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': trimmedKey,
+            'anthropic-version': '2023-06-01',
+          },
+          body: JSON.stringify({
+            model: trimmedModel,
+            max_tokens: 4096,
+            system: systemPrompt,
+            messages: [{ role: 'user', content: userPrompt }],
+          }),
+        });
+        const rawText = await readStreamAsText(upstream.stream);
+        if (upstream.status < 200 || upstream.status >= 300) {
+          res.status(upstream.status).json({ error: rawText.slice(0, 260) });
+          return;
+        }
+        const raw = JSON.parse(rawText);
+        const textBlock = Array.isArray(raw?.content)
+          ? raw.content.find((b: { type?: string }) => b?.type === 'text')
+          : null;
+        const content = String(textBlock?.text || '{"terms":[]}')
+          .replace(/^```json\s*/i, '')
+          .replace(/```$/i, '')
+          .trim();
+        const jsonMatch = content.match(/\{[\s\S]*\}/);
+        const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : '{"terms":[]}');
+        res.json({ terms: Array.isArray(parsed.terms) ? parsed.terms : [] });
+        return;
+      }
+
+      // openai-compatible
+      const chatUrl = normalizeOpenAIChatUrl(baseUrl);
+      let upstream = await callOpenAICompatibleOnce({
+        url: chatUrl,
+        apiKey: trimmedKey,
+        model: trimmedModel,
+        systemInstruction: systemPrompt,
+        userPrompt,
+        stream: false,
+        includeReasoningParams: false,
+        responseFormatJson: true,
+      });
+
+      if (upstream.status === 400) {
+        await readStreamAsText(upstream.stream);
+        upstream = await callOpenAICompatibleOnce({
+          url: chatUrl,
+          apiKey: trimmedKey,
+          model: trimmedModel,
+          systemInstruction: systemPrompt,
+          userPrompt,
+          stream: false,
+          includeReasoningParams: false,
+          responseFormatJson: false,
+        });
+      }
+
+      const rawText = await readStreamAsText(upstream.stream);
+      if (upstream.status < 200 || upstream.status >= 300) {
+        res.status(upstream.status).json({ error: rawText.slice(0, 260) });
+        return;
+      }
+
+      const raw = JSON.parse(rawText);
+      const content = String(raw?.choices?.[0]?.message?.content || '{"terms":[]}')
+        .replace(/^```json\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+      const jsonMatch = content.match(/\{[\s\S]*\}/);
+      const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : '{"terms":[]}');
+      res.json({ terms: Array.isArray(parsed.terms) ? parsed.terms : [] });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to extract glossary from reference file.',
+      });
     }
   });
 
