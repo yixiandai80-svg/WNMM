@@ -47,7 +47,22 @@ jobs:
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             KEYSTORE_FILE="$GITHUB_WORKSPACE/android-release.jks"
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_FILE"
+            node -e '
+              const fs = require("fs");
+              const raw = (process.env.ANDROID_KEYSTORE_BASE64 || "").replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+              if (!/^[A-Za-z0-9+/=]+$/.test(raw)) {
+                console.error("ERROR: ANDROID_KEYSTORE_BASE64 contains non-base64 characters (make sure you copied only the base64 output).");
+                process.exit(1);
+              }
+              const padded = raw + "=".repeat((4 - (raw.length % 4)) % 4);
+              const buf = Buffer.from(padded, "base64");
+              if (buf.length < 100) {
+                console.error("ERROR: Decoded keystore is too small (" + buf.length + " bytes).");
+                process.exit(1);
+              }
+              fs.writeFileSync(process.argv[1], buf);
+              console.log("Decoded release keystore (" + buf.length + " bytes).");
+            ' "$KEYSTORE_FILE"
             echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> $GITHUB_ENV
             echo "BUILD_TYPE=release" >> $GITHUB_ENV
             echo "Release signing secrets detected — building SIGNED Release APK."
@@ -67,8 +82,41 @@ jobs:
           fi
           npx cap sync android
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\n\r ' | base64 --decode > android/app/google-services.json
-            echo "google-services.json decoded for native Google Sign-In."
+            node -e '
+              const fs = require("fs");
+              const rawInput = (process.env.GOOGLE_SERVICES_JSON_BASE64 || "").trim();
+              let jsonText = "";
+              if (rawInput.startsWith("{")) {
+                jsonText = rawInput;
+                console.log("GOOGLE_SERVICES_JSON_BASE64 appears to be raw JSON — using directly.");
+              } else {
+                const cleaned = rawInput.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+                if (!cleaned || !/^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+                  console.error("ERROR: GOOGLE_SERVICES_JSON_BASE64 is neither valid JSON nor valid base64 (make sure no Termux prompt or extra characters were copied).");
+                  process.exit(1);
+                }
+                const padded = cleaned + "=".repeat((4 - (cleaned.length % 4)) % 4);
+                jsonText = Buffer.from(padded, "base64").toString("utf8").trim();
+              }
+              let parsed;
+              try {
+                parsed = JSON.parse(jsonText);
+              } catch (e) {
+                console.error("ERROR: Decoded google-services.json is not valid JSON. Please re-encode or paste the raw google-services.json file content.");
+                process.exit(1);
+              }
+              const clients = Array.isArray(parsed.client) ? parsed.client : [];
+              const packages = clients
+                .map(c => c && c.client_info && c.client_info.android_client_info && c.client_info.android_client_info.package_name)
+                .filter(Boolean);
+              console.log("google-services.json packages:", packages.join(", ") || "(none)");
+              if (!packages.includes("com.shwenovel.app")) {
+                console.error("ERROR: google-services.json does not contain package name com.shwenovel.app.");
+                process.exit(1);
+              }
+              fs.writeFileSync("android/app/google-services.json", jsonText, "utf8");
+              console.log("google-services.json verified and written for native Google Sign-In.");
+            '
           else
             echo "GOOGLE_SERVICES_JSON_BASE64 not set — native Google Sign-In requires this secret."
           fi
