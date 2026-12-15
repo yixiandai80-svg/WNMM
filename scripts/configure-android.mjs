@@ -110,10 +110,17 @@ ${marker}
 android {
     signingConfigs {
         release {
-            storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
-            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            keyAlias System.getenv("ANDROID_KEY_ALIAS")
-            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            def ksStorePass = System.getenv("ANDROID_KEYSTORE_PASSWORD").replaceAll(/[\r\n]/, "")
+            def ksRawKeyPass = System.getenv("ANDROID_KEY_PASSWORD").replaceAll(/[\r\n]/, "")
+            def ksAlias = (System.getenv("ANDROID_RESOLVED_KEY_ALIAS") ?: System.getenv("ANDROID_KEY_ALIAS")).trim()
+            def ksType = (System.getenv("ANDROID_KEYSTORE_TYPE") ?: "").trim()
+            storeFile file(System.getenv("ANDROID_KEYSTORE_PATH").trim())
+            if (ksType) {
+                storeType ksType
+            }
+            storePassword ksStorePass
+            keyAlias ksAlias
+            keyPassword (System.getenv("USE_STOREPASS_AS_KEYPASS") == "true" ? ksStorePass : ksRawKeyPass)
         }
     }
     buildTypes {
